@@ -38,7 +38,7 @@ def test_settings_toggle_round_trip(tmp_path: Path) -> None:
     cfg = apply_settings(path, {"features": {"legacy_comic": True}})
     assert cfg.legacy_comic is True
     assert yaml.safe_load(path.read_text(encoding="utf-8"))["features"] == {"legacy_comic": True}
-    assert read_settings(cfg, path)["features"] == {"legacy_comic": True}
+    assert read_settings(cfg, path)["features"]["legacy_comic"] is True
 
     cfg = apply_settings(path, {"features": {"legacy_comic": False}})
     assert cfg.legacy_comic is False

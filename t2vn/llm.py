@@ -146,16 +146,23 @@ def make_llm_from(prov: dict[str, Any], secrets_home: str | Path | None = None, 
 
 
 def make_executor(config: Any, executor: str | None = None, secrets_home: str | Path | None = None,
-                  timeout: int = 900) -> LlmFn:
-    """依 config 建立指定執行者（沒指定就用預設執行者）的呼叫函式。"""
+                  timeout: int = 900, stage: str | None = None,
+                  temperature: float | None = None) -> LlmFn:
+    """依 config 建立指定執行者（沒指定就依階段覆寫 → 預設執行者）的呼叫函式。"""
     from . import executors
     from .errors import ConfigError
 
+    stage_cfg = (getattr(config, "stage_llm", None) or {}).get(stage or "") or {}
+    chosen = (executor or "").strip() or str(stage_cfg.get("executor") or "").strip() or config.llm_default
+    eff_temp = temperature if temperature is not None else stage_cfg.get("temperature")
     try:
         providers = executors.build_providers(config.llm_overrides)
-        prov = executors.resolve_executor(providers, executor or config.llm_default)
+        prov = executors.resolve_executor(providers, chosen)
     except ConfigError as exc:
         raise LlmError(str(exc)) from exc
+    if eff_temp is not None:
+        prov = dict(prov)
+        prov["temperature"] = float(eff_temp)
     return make_llm_from(prov, secrets_home, timeout)
 
 

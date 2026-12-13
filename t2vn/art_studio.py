@@ -111,6 +111,7 @@ def get_style(work: Path, config: Any = None) -> dict[str, Any]:
     return {**{k: art.get(k, "") for k in STYLE_FIELDS}, "candidates": comfy.get("candidates", art_gen.DEFAULT_CANDIDATES),
             "kind": str(comfy.get("kind") or "anima"),
             "profile": str(comfy.get("profile") or ""),
+            "transparent_sprite": art_prompts.transparent_sprite(art),
             "unet": comfy.get("unet", ""), "clip": comfy.get("clip", ""), "vae": comfy.get("vae", ""),
             "resolved": art_gen.describe_profile(art, config)}   # 這本書實際會用哪一組（介面顯示用）
 
@@ -135,6 +136,10 @@ def save_style(config: Any, work: Path, data: dict[str, Any]) -> dict[str, Any]:
     for key in ("unet", "clip", "vae"):
         if key in data:
             comfy[key] = str(data[key]).strip()
+    if "transparent_sprite" in data:
+        if not isinstance(data["transparent_sprite"], bool):
+            raise ArtStudioError("transparent_sprite must be true or false")
+        comfy["transparent_sprite"] = data["transparent_sprite"]
     if "candidates" in data:
         count = int(data["candidates"])
         if count < 1 or count > 16:

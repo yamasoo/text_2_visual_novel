@@ -33,6 +33,7 @@ SCHEMA_FILES = {
     "voice_map": "voice_map.schema.json",
     "letters": "letters.schema.json",
     "appearance_card": "appearance_card.schema.json",
+    "lab_sprite": "lab_sprite.schema.json",
 }
 
 PLAYER_ID = "player"

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lab_sprite.schema.json",
+  "title": "Visual lab sprite (works/<book_id>/lab/<asset_id>/lab.json)",
+  "description": "Experimental. See docs/38_視覺實驗室.md.",
+  "type": "object",
+  "required": ["schema_version", "asset_id", "source_sha1", "size", "head", "boxes", "strength", "parts"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "asset_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "kind": { "enum": ["sprite", "headshot"], "description": "Missing means sprite (older lab.json)." },
+    "source_sha1": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "size": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 },
+    "head": { "$ref": "#/$defs/box" },
+    "boxes": {
+      "type": "object",
+      "required": ["eyes", "mouth"],
+      "additionalProperties": false,
+      "properties": { "eyes": { "$ref": "#/$defs/box" }, "mouth": { "$ref": "#/$defs/box" } }
+    },
+    "strength": { "type": "number", "minimum": 0.2, "maximum": 1 },
+    "parts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "eyes": { "$ref": "#/$defs/part" }, "mouth": { "$ref": "#/$defs/part" } }
+    }
+  },
+  "$defs": {
+    "box": {
+      "type": "array",
+      "description": "[x0, y0, x1, y1] as ratios of the sprite canvas",
+      "items": { "type": "number", "minimum": 0, "maximum": 1 },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "part": {
+      "type": "object",
+      "required": ["box", "seed", "strength"],
+      "additionalProperties": false,
+      "properties": {
+        "box": { "$ref": "#/$defs/box" },
+        "seed": { "type": "integer", "minimum": 0 },
+        "strength": { "type": "number" }
+      }
+    }
+  }
+}

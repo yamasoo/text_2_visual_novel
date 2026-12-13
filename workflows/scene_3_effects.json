@@ -1,0 +1,647 @@
+{
+ "id": "ccf601d2-dd6d-4fb4-80c4-111789314f71",
+ "revision": 0,
+ "last_node_id": 9,
+ "last_link_id": 9,
+ "nodes": [
+  {
+   "id": 1,
+   "type": "LoadImage",
+   "pos": [
+    0,
+    0
+   ],
+   "size": [
+    320,
+    330
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "image",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "image"
+     }
+    },
+    {
+     "name": "upload",
+     "type": "IMAGEUPLOAD",
+     "link": null,
+     "widget": {
+      "name": "upload"
+     }
+    }
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      1,
+      2
+     ]
+    },
+    {
+     "name": "MASK",
+     "type": "MASK",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "LoadImage"
+   },
+   "widgets_values": [
+    "example.png",
+    "image"
+   ],
+   "title": "背景圖（場景 workflow 2 的輸出）"
+  },
+  {
+   "id": 2,
+   "type": "LoadImage",
+   "pos": [
+    0,
+    380
+   ],
+   "size": [
+    320,
+    330
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 4,
+   "inputs": [
+    {
+     "name": "image",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "image"
+     }
+    },
+    {
+     "name": "upload",
+     "type": "IMAGEUPLOAD",
+     "link": null,
+     "widget": {
+      "name": "upload"
+     }
+    }
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      5
+     ]
+    },
+    {
+     "name": "MASK",
+     "type": "MASK",
+     "links": [
+      6
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "LoadImage"
+   },
+   "widgets_values": [
+    "example.png",
+    "image"
+   ],
+   "title": "角色圖（透明 PNG；不要角色就保持 Bypass）"
+  },
+  {
+   "id": 3,
+   "type": "LoadImage",
+   "pos": [
+    0,
+    760
+   ],
+   "size": [
+    320,
+    330
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 4,
+   "inputs": [
+    {
+     "name": "image",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "image"
+     }
+    },
+    {
+     "name": "upload",
+     "type": "IMAGEUPLOAD",
+     "link": null,
+     "widget": {
+      "name": "upload"
+     }
+    }
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      7
+     ]
+    },
+    {
+     "name": "MASK",
+     "type": "MASK",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "LoadImage"
+   },
+   "widgets_values": [
+    "example.png",
+    "image"
+   ],
+   "title": "深度圖（選用，白＝近；不用就保持 Bypass）"
+  },
+  {
+   "id": 4,
+   "type": "T2VN_SceneMaps",
+   "pos": [
+    380,
+    0
+   ],
+   "size": [
+    300,
+    110
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "background",
+     "type": "IMAGE",
+     "link": 1
+    },
+    {
+     "name": "guess_water",
+     "type": "BOOLEAN",
+     "link": null,
+     "widget": {
+      "name": "guess_water"
+     }
+    },
+    {
+     "name": "depth",
+     "type": "IMAGE",
+     "link": 7,
+     "shape": 7
+    }
+   ],
+   "outputs": [
+    {
+     "name": "maps",
+     "type": "IMAGE",
+     "links": [
+      3,
+      4
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "T2VN_SceneMaps"
+   },
+   "widgets_values": [
+    false
+   ],
+   "title": "場景地圖"
+  },
+  {
+   "id": 5,
+   "type": "T2VN_SceneBuild",
+   "pos": [
+    740,
+    0
+   ],
+   "size": [
+    360,
+    520
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "background",
+     "type": "IMAGE",
+     "link": 2
+    },
+    {
+     "name": "name",
+     "type": "STRING",
+     "link": null,
+     "widget": {
+      "name": "name"
+     }
+    },
+    {
+     "name": "preset",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "preset"
+     }
+    },
+    {
+     "name": "mood",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "mood"
+     }
+    },
+    {
+     "name": "wind_level",
+     "type": "INT",
+     "link": null,
+     "widget": {
+      "name": "wind_level"
+     }
+    },
+    {
+     "name": "sun_x",
+     "type": "FLOAT",
+     "link": null,
+     "widget": {
+      "name": "sun_x"
+     }
+    },
+    {
+     "name": "sun_y",
+     "type": "FLOAT",
+     "link": null,
+     "widget": {
+      "name": "sun_y"
+     }
+    },
+    {
+     "name": "feet_x",
+     "type": "FLOAT",
+     "link": null,
+     "widget": {
+      "name": "feet_x"
+     }
+    },
+    {
+     "name": "feet_y",
+     "type": "FLOAT",
+     "link": null,
+     "widget": {
+      "name": "feet_y"
+     }
+    },
+    {
+     "name": "character_height",
+     "type": "FLOAT",
+     "link": null,
+     "widget": {
+      "name": "character_height"
+     }
+    },
+    {
+     "name": "export_wallpaper_engine",
+     "type": "BOOLEAN",
+     "link": null,
+     "widget": {
+      "name": "export_wallpaper_engine"
+     }
+    },
+    {
+     "name": "maps",
+     "type": "IMAGE",
+     "link": 3,
+     "shape": 7
+    },
+    {
+     "name": "character",
+     "type": "IMAGE",
+     "link": 5,
+     "shape": 7
+    },
+    {
+     "name": "character_mask",
+     "type": "MASK",
+     "link": 6,
+     "shape": 7
+    },
+    {
+     "name": "lab_folder",
+     "type": "STRING",
+     "link": null,
+     "widget": {
+      "name": "lab_folder"
+     },
+     "shape": 7
+    }
+   ],
+   "outputs": [
+    {
+     "name": "html_path",
+     "type": "STRING",
+     "links": [
+      8,
+      9
+     ]
+    },
+    {
+     "name": "wallpaper_engine_dir",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "T2VN_SceneBuild"
+   },
+   "widgets_values": [
+    "scene",
+    "晴·光塵 | clear",
+    "依預設",
+    -1,
+    0.9,
+    0.05,
+    0.58,
+    0.935,
+    0.82,
+    true,
+    "",
+    "自訂 | custom",
+    true
+   ],
+   "title": "場景組裝（背景＋角色＋特效 → HTML）"
+  },
+  {
+   "id": 6,
+   "type": "PreviewImage",
+   "pos": [
+    380,
+    160
+   ],
+   "size": [
+    300,
+    300
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "images",
+     "type": "IMAGE",
+     "link": 4
+    }
+   ],
+   "outputs": [],
+   "properties": {
+    "Node name for S&R": "PreviewImage"
+   },
+   "title": "地圖預覽（R 深度／G 水面／B 天空）"
+  },
+  {
+   "id": 7,
+   "type": "PreviewAny",
+   "pos": [
+    1160,
+    0
+   ],
+   "size": [
+    420,
+    110
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "source",
+     "type": "*",
+     "link": 8
+    }
+   ],
+   "outputs": [
+    {
+     "name": "STRING",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "PreviewAny"
+   },
+   "title": "HTML 路徑"
+  },
+  {
+   "id": 8,
+   "type": "T2VN_SceneRender",
+   "pos": [
+    1160,
+    180
+   ],
+   "size": [
+    340,
+    210
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 4,
+   "inputs": [
+    {
+     "name": "html_path",
+     "type": "STRING",
+     "link": 9
+    },
+    {
+     "name": "format",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "format"
+     }
+    },
+    {
+     "name": "seconds",
+     "type": "FLOAT",
+     "link": null,
+     "widget": {
+      "name": "seconds"
+     }
+    },
+    {
+     "name": "fps",
+     "type": "INT",
+     "link": null,
+     "widget": {
+      "name": "fps"
+     }
+    },
+    {
+     "name": "width",
+     "type": "INT",
+     "link": null,
+     "widget": {
+      "name": "width"
+     }
+    },
+    {
+     "name": "height",
+     "type": "INT",
+     "link": null,
+     "widget": {
+      "name": "height"
+     }
+    },
+    {
+     "name": "browser_path",
+     "type": "STRING",
+     "link": null,
+     "widget": {
+      "name": "browser_path"
+     },
+     "shape": 7
+    }
+   ],
+   "outputs": [
+    {
+     "name": "output_path",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "T2VN_SceneRender"
+   },
+   "widgets_values": [
+    "mp4",
+    12.0,
+    30,
+    1920,
+    1080,
+    ""
+   ],
+   "title": "場景渲染（需要 playwright；預設 Bypass）"
+  },
+  {
+   "id": 9,
+   "type": "Note",
+   "pos": [
+    0,
+    1130
+   ],
+   "size": [
+    700,
+    330
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [],
+   "outputs": [],
+   "properties": {
+    "Node name for S&R": "Note"
+   },
+   "widgets_values": [
+    "【特效 / 組裝】把背景＋角色＋特效組成動態場景\n1. 背景圖：選 workflow 2 輸出的圖（output/scene/bg/…，要先複製進 input 資料夾）。\n2. 角色圖（選用）：透明 PNG，把這個節點取消 Bypass（Ctrl+B）。眨眼／說話層要用 VN 視覺實驗室輸出，改在組裝節點的 lab_folder 填它的資料夾。\n3. 深度圖（選用）：接 Depth Anything 之類節點的輸出（白＝近），視差會更準；不用就保持 Bypass，改用「越下面越近」的漸層。\n4. 組裝節點：選預設（櫻吹雪／楓葉／雪／雨／暴風雨／螢火…）、風力 0–5、氣氛；sun_x/sun_y＝光源在背景圖的位置，feet_x/feet_y/character_height＝角色站位。\n5. 輸出：output/scene/<name>/<name>.html（雙擊可開）；勾 export_wallpaper_engine 另出 Wallpaper Engine 專案。\n6. 要 MP4／GIF／WebP／PNG 序列：取消「場景渲染」節點的 Bypass（需要在 ComfyUI 的 Python 裝 playwright；影片另需 ffmpeg）。"
+   ],
+   "title": "說明"
+  }
+ ],
+ "links": [
+  [
+   1,
+   1,
+   0,
+   4,
+   0,
+   "IMAGE"
+  ],
+  [
+   2,
+   1,
+   0,
+   5,
+   0,
+   "IMAGE"
+  ],
+  [
+   3,
+   4,
+   0,
+   5,
+   11,
+   "IMAGE"
+  ],
+  [
+   4,
+   4,
+   0,
+   6,
+   0,
+   "IMAGE"
+  ],
+  [
+   5,
+   2,
+   0,
+   5,
+   12,
+   "IMAGE"
+  ],
+  [
+   6,
+   2,
+   1,
+   5,
+   13,
+   "MASK"
+  ],
+  [
+   7,
+   3,
+   0,
+   4,
+   2,
+   "IMAGE"
+  ],
+  [
+   8,
+   5,
+   0,
+   7,
+   0,
+   "STRING"
+  ],
+  [
+   9,
+   5,
+   0,
+   8,
+   0,
+   "STRING"
+  ]
+ ],
+ "groups": [],
+ "config": {},
+ "extra": {
+  "frontendVersion": "1.42.15",
+  "title": "場景 3：特效與組裝"
+ },
+ "version": 0.4
+}

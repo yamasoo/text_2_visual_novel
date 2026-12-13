@@ -16,14 +16,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from .annotate import annotate_chapter_to_disk
 from .config import Config, load_config
 from .errors import T2vnError
 from .extract import extract_book
-from . import art_cards, art_cards_studio, art_gen, art_studio, audio_gen, bible, candidate_files, export_studio, history, jobrecords, overview, style_edit
+from . import art_cards, art_cards_studio, art_gen, avg_lab, avg_export, single_scene, short_lab, runtime_probe, cutin_lib, lab_styles, part_detect, art_studio, audio_gen, bible, candidate_files, export_studio, history, jobrecords, overview, style_edit, visual_lab, scene_lab
 from . import sherpa_tts, voice_gen, voice_lines
 from . import comic
 from .chunked import chunk_chars_for
@@ -112,10 +112,10 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
         token=token or os.environ.get("T2VN_FE_TOKEN") or None,
     )
 
-    def get_llm(executor: str | None = None) -> LlmFn:
+    def get_llm(executor: str | None = None, stage: str | None = None) -> LlmFn:
         if llm_factory is not None:
             return llm_factory()
-        return make_executor(ctx.config, executor or None)
+        return make_executor(ctx.config, executor or None, stage=stage)
 
     def save_record(work: Path, config_now: Config) -> Callable[[Any], None]:
         """任務結束時的存檔回呼：寫一份 work/_jobs/<id>.json 並修剪舊的。"""
@@ -573,7 +573,7 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
             raise StudioError("choose at least one chapter")
         executor = str(body.get("executor") or "").strip() or None
         try:
-            llm = get_llm(executor)
+            llm = get_llm(executor, stage="annotate")
         except LlmError as exc:
             raise StudioError(str(exc)) from exc
         force = bool(body.get("force"))
@@ -760,7 +760,7 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
         body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
         executor = str(body.get("executor") or "").strip() or None
         try:
-            llm = get_llm(executor)
+            llm = get_llm(executor, stage="art_draft")
         except LlmError as exc:
             raise StudioError(str(exc)) from exc
         try:
@@ -789,6 +789,724 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
             return result
 
         return jobs.start(book_id, ART_JOB_KIND, [], "ComfyUI", run, save_record(work, config_now)).summary()
+
+    # ---- 視覺實驗室（實驗功能，docs/38）
+    @app.get("/api/books/{book_id}/lab")
+    def lab_overview(book_id: str):
+        return visual_lab.overview(art_work(book_id))
+
+    @app.get("/api/books/{book_id}/lab/file")
+    def lab_file(book_id: str, path: str):
+        return FileResponse(visual_lab.lab_file(art_work(book_id), path))
+
+    @app.post("/api/books/{book_id}/lab/send")
+    async def lab_send(book_id: str, request: Request):
+        body = await request.json()
+        return visual_lab.send(ctx.config, art_work(book_id), str(body.get("asset_id") or ""))
+
+    @app.put("/api/books/{book_id}/lab/{asset_id}")
+    async def lab_update(book_id: str, asset_id: str, request: Request):
+        return visual_lab.update(ctx.config, art_work(book_id), asset_id, await request.json())
+
+    @app.post("/api/books/{book_id}/lab/{asset_id}/generate")
+    async def lab_generate(book_id: str, asset_id: str, request: Request):
+        body = await request.json()
+        work = art_work(book_id)
+        config_now = ctx.config
+        parts = [str(x) for x in body.get("parts") or []]
+        if visual_lab.load_state(work, asset_id) is None:
+            raise visual_lab.LabError("這張圖還沒送進實驗室")
+        backend = comfy_factory() if comfy_factory else art_gen.VendorBackend(config_now.comfyui_base_url)
+
+        def run(j: Any) -> dict[str, Any]:
+            def progress(index: int, total: int, part: str) -> None:
+                jobs.update(j, phase="streaming", asset=f"{asset_id}:{part}", index=index, total=total, event="start")
+            result = visual_lab.generate(config_now, work, backend, asset_id, parts,
+                                         should_stop=lambda: j.stop_requested, progress=progress)
+            for part, message in result["failed"].items():
+                j.say(f"{part}: {message}")
+            if result["stopped"]:
+                j.request_stop()
+            return result
+
+        return jobs.start(book_id, ART_JOB_KIND, [], "ComfyUI", run, save_record(work, config_now)).summary()
+
+    # ---- 視覺實驗室：做成動態場景（立繪＋背景＋粒子，姿勢：站坐臥躺）
+    @app.get("/api/books/{book_id}/lab/scene/options")
+    def lab_scene_options(book_id: str):
+        data = scene_lab.options()
+        data["backgrounds"] = scene_lab.backgrounds(art_work(book_id))
+        return data
+
+    @app.get("/api/books/{book_id}/lab/{asset_id}/scene")
+    def lab_scene_status(book_id: str, asset_id: str):
+        return scene_lab.status(art_work(book_id), asset_id)
+
+    @app.post("/api/books/{book_id}/lab/{asset_id}/scene")
+    async def lab_scene_build(book_id: str, asset_id: str, request: Request):
+        return scene_lab.build(ctx.config, art_work(book_id), asset_id, await request.json())
+
+    @app.get("/api/books/{book_id}/lab/{asset_id}/scene/file")
+    def lab_scene_file(book_id: str, asset_id: str):
+        return FileResponse(scene_lab.html_file(art_work(book_id), asset_id), media_type="text/html")
+
+    # ---- 視覺實驗室：圖文差分 AVG（單張圖或文字 → LLM 劇本與差分計畫 → 差分圖 → 單檔 HTML，docs/40）
+    LAB_ID = "_lab"      # 視覺實驗室的「不屬於任何作品」工作區：works/_lab/
+
+    def lab_work(book_id: str) -> Path:
+        if book_id == LAB_ID:
+            path = ctx.config.works_dir / LAB_ID
+            ctx.config.assert_writable(path / "x")
+            path.mkdir(parents=True, exist_ok=True)
+            return path
+        return art_work(book_id)
+
+    @app.get("/api/books/{book_id}/avg")
+    def avg_overview(book_id: str):
+        data = avg_lab.overview(lab_work(book_id))
+        data["closeup_options"] = {"views": list(avg_lab.CLOSEUP_VIEWS),
+                                   "emotions": {k: v[0] for k, v in avg_lab.CLOSEUP_EMOTIONS.items() if ctx.config.adult_mode or k not in avg_lab.CLOSEUP_ADULT_EMOTIONS},
+                                   "moods": avg_lab.CLOSEUP_MOODS, "styles": list(avg_lab.CLOSEUP_STYLES), "sizes": list(avg_lab.CLOSEUP_SIZES), "sides": list(avg_lab.CLOSEUP_SIDES)}
+        data["expression_presets"] = [{"id": k, "label": v[0], "prompt": v[1]} for k, v in avg_lab.EXPRESSION_PRESETS.items()]
+        data["export_project"] = export_studio.load_settings(lab_work(book_id), book_id)["project"] if book_id != LAB_ID else _lab_project()
+        try:
+            from vendor.novel_studio import providers as _prov
+            from . import executors as _exe
+            data["executors"] = [{"id": c["id"], "label": f'{c.get("group")} · {c.get("label")}'} for c in
+                                 _prov.choices(_exe.build_providers(ctx.config.llm_overrides)) if not c.get("unset")]
+            data["default_executor"] = ctx.config.llm_default
+        except Exception:  # 設定有問題時照樣讓頁面能開，只是少了選單
+            data["executors"], data["default_executor"] = [], ""
+        return data
+
+    @app.post("/api/books/{book_id}/avg")
+    async def avg_create(book_id: str, request: Request):
+        body = await request.json()
+        raw = str(body.get("image_b64") or "")
+        try:
+            image = base64.b64decode(raw.split(",", 1)[-1], validate=False) if raw else None
+        except ValueError:
+            raise avg_lab.AvgError("圖片資料不是 base64")
+        return avg_lab.create(ctx.config, lab_work(book_id), name=str(body.get("name") or ""), image=image, text=str(body.get("text") or ""))
+
+    @app.get("/api/books/{book_id}/avg/file")
+    def avg_file(book_id: str, path: str):
+        return FileResponse(avg_lab.avg_file(lab_work(book_id), path))
+
+    @app.get("/api/books/{book_id}/avg/{avg_id}")
+    def avg_get(book_id: str, avg_id: str):
+        return {**avg_lab.load(lab_work(book_id), avg_id), "masks": avg_lab.mask_ids(lab_work(book_id), avg_id), "subject": avg_lab.subject_info(lab_work(book_id), avg_id), "diff_files": avg_lab.diff_ids(lab_work(book_id), avg_id), "closeup_files": avg_lab.closeup_ids(lab_work(book_id), avg_id), "closeup_layout": avg_lab.closeup_layout(lab_work(book_id), avg_id)}
+
+    @app.put("/api/books/{book_id}/avg/{avg_id}/mask/{diff_id}")
+    async def avg_diff_mask(book_id: str, avg_id: str, diff_id: str, request: Request):
+        raw = str((await request.json()).get("image_b64") or "")
+        if not raw:
+            raise avg_lab.AvgError("沒有遮罩資料")
+        work = lab_work(book_id)
+        avg_lab.save_diff_mask(ctx.config, work, avg_id, diff_id, base64.b64decode(raw.split(",", 1)[-1]))
+        return {**avg_lab.load(work, avg_id), "masks": avg_lab.mask_ids(work, avg_id)}
+
+    @app.delete("/api/books/{book_id}/avg/{avg_id}/mask/{diff_id}")
+    def avg_diff_mask_clear(book_id: str, avg_id: str, diff_id: str):
+        work = lab_work(book_id)
+        path = avg_lab.mask_file(work, avg_id, diff_id)
+        if path.is_file():
+            ctx.config.assert_writable(path)
+            path.unlink()
+        return {"masks": avg_lab.mask_ids(work, avg_id)}
+
+    @app.put("/api/books/{book_id}/avg/{avg_id}/subject/{kind}")
+    async def avg_subject_put(book_id: str, avg_id: str, kind: str, request: Request):
+        raw = str((await request.json()).get("image_b64") or "")
+        if not raw:
+            raise avg_lab.AvgError("沒有圖片資料")
+        data, work = base64.b64decode(raw.split(",", 1)[-1]), lab_work(book_id)
+        if kind == "mask":
+            avg_lab.save_subject_mask(ctx.config, work, avg_id, data)
+        elif kind in ("mask_weapon", "mask_foe"):
+            avg_lab.save_subject_mask(ctx.config, work, avg_id, data, actor=kind[5:])
+        else:
+            avg_lab.save_pose(ctx.config, work, avg_id, kind, data)
+        return avg_lab.subject_info(work, avg_id)
+
+    @app.delete("/api/books/{book_id}/avg/{avg_id}/subject/{kind}")
+    def avg_subject_delete(book_id: str, avg_id: str, kind: str):
+        work = lab_work(book_id)
+        avg_lab.clear_subject(ctx.config, work, avg_id, None if kind == "all" else kind)
+        return avg_lab.subject_info(work, avg_id)
+
+    @app.post("/api/books/{book_id}/avg/{avg_id}/subject-auto")
+    async def avg_subject_auto(book_id: str, avg_id: str):
+        work, config_now = lab_work(book_id), ctx.config
+        avg_lab.load(work, avg_id)
+        backend = comfy_factory() if comfy_factory else art_gen.VendorBackend(config_now.comfyui_base_url)
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="streaming", asset=f"{avg_id}:subject", index=1, total=1, event="start")
+            avg_lab.auto_subject_mask(config_now, work, backend, avg_id, should_stop=lambda: j.stop_requested)
+            return {"generated": ["subject"], "failed": {}}
+        return jobs.start(book_id, ART_JOB_KIND, [], "ComfyUI", run, save_record(work, config_now)).summary()
+
+    @app.post("/api/books/{book_id}/avg/{avg_id}/plan")
+    async def avg_plan(book_id: str, avg_id: str, request: Request):
+        body = await request.json()
+        use_llm = body.get("use_llm", True) is not False
+        llm = get_llm(str(body.get("executor") or "") or None, stage="avg_plan") if use_llm else None
+        rating = "r18" if (ctx.config.adult_mode and body.get("rating") == "r18") else "all"
+        return avg_lab.make_plan(ctx.config, lab_work(book_id), avg_id, llm, rating=rating, with_diffs=body.get("with_diffs", True) is not False)
+
+    @app.put("/api/books/{book_id}/avg/{avg_id}/plan")
+    async def avg_plan_edit(book_id: str, avg_id: str, request: Request):
+        return avg_lab.update_plan(ctx.config, lab_work(book_id), avg_id, await request.json())
+
+    def avg_comfy_job(book_id: str, avg_id: str, label: str, runner_fn: Callable[..., Any]):
+        work = lab_work(book_id)
+        config_now = ctx.config
+        avg_lab.load(work, avg_id)
+        backend = comfy_factory() if comfy_factory else art_gen.VendorBackend(config_now.comfyui_base_url)
+
+        def run(j: Any) -> dict[str, Any]:
+            def progress(index: int, total: int, part: str) -> None:
+                jobs.update(j, phase="streaming", asset=f"{avg_id}:{part}", index=index, total=total, event="start")
+            return runner_fn(config_now, work, backend, j, progress)
+
+        return jobs.start(book_id, ART_JOB_KIND, [], "ComfyUI", run, save_record(work, config_now)).summary()
+
+    @app.post("/api/books/{book_id}/avg/{avg_id}/base")
+    async def avg_base(book_id: str, avg_id: str):
+        def go(config_now, work, backend, j, progress):
+            progress(1, 1, "base")
+            return {"size": avg_lab.generate_base(config_now, work, backend, avg_id)["size"]}
+        return avg_comfy_job(book_id, avg_id, "base", go)
+
+    @app.post("/api/books/{book_id}/avg/{avg_id}/diffs")
+    async def avg_diffs(book_id: str, avg_id: str, request: Request):
+        ids = [str(x) for x in ((await request.json()).get("ids") or [])] or None
+        if not (avg_lab.load(lab_work(book_id), avg_id).get("plan") or {}).get("boxes_confirmed"):
+            raise avg_lab.AvgError("請先在圖上確認每個差分的框位置（框不準會把差分畫到不對的地方）")
+
+        def go(config_now, work, backend, j, progress):
+            result = avg_lab.generate_diffs(config_now, work, backend, avg_id, ids, should_stop=lambda: j.stop_requested, progress=progress)
+            for name, message in result["failed"].items():
+                j.say(f"{name}: {message}")
+            if result["stopped"]:
+                j.request_stop()
+            return result
+        return avg_comfy_job(book_id, avg_id, "diffs", go)
+
+    @app.post("/api/books/{book_id}/avg/{avg_id}/closeups")
+    async def avg_closeups(book_id: str, avg_id: str, request: Request):
+        ids = [str(x) for x in ((await request.json()).get("ids") or [])] or None
+
+        def go(config_now, work, backend, j, progress):
+            result = avg_lab.generate_closeups(config_now, work, backend, avg_id, ids, should_stop=lambda: j.stop_requested, progress=progress)
+            for name, message in result["failed"].items():
+                j.say(f"{name}: {message}")
+            if result["stopped"]:
+                j.request_stop()
+            return result
+        return avg_comfy_job(book_id, avg_id, "closeups", go)
+
+    @app.delete("/api/books/{book_id}/avg/{avg_id}/generated/{kind}/{item_id}")
+    def avg_generated_delete(book_id: str, avg_id: str, kind: str, item_id: str):
+        """棄用差分圖／表情特寫（item_id 為 all 就全清）。"""
+        avg_lab.delete_generated(ctx.config, lab_work(book_id), avg_id, kind, None if item_id == "all" else item_id)
+        return {"ok": True}
+
+    @app.post("/api/books/{book_id}/avg/{avg_id}/build")
+    def avg_build(book_id: str, avg_id: str):
+        return avg_lab.build(ctx.config, lab_work(book_id), avg_id)
+
+    @app.post("/api/books/{book_id}/avg/{avg_id}/export")
+    async def avg_export_renpy(book_id: str, avg_id: str, request: Request):
+        work = lab_work(book_id)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        given = str((body or {}).get("project") or "").strip()
+        if given:
+            export_studio.save_settings(ctx.config, work, book_id, export_studio.load_settings(work, book_id)["sdk"], given)
+        project = Path(export_studio.load_settings(work, book_id)["project"])
+        if not export_studio.project_ready(project):
+            raise avg_export.AvgExportError(f"找不到 Ren'Py 專案：{project}（資料夾裡要有 game；請填 Ren'Py 專案路徑）")
+        return avg_export.export_avg(ctx.config, work, avg_id, project)
+
+
+    @app.get("/api/books/{book_id}/avg/{avg_id}/html")
+    def avg_html(book_id: str, avg_id: str, adult: bool = False, download: bool = False):
+        if adult and not ctx.config.adult_mode:
+            raise avg_lab.AvgError("目前為一般向模式（SFW），請先到「設定 → 一般與路徑」啟用成人向內容")
+        fp = avg_lab.html_file(lab_work(book_id), avg_id, adult)
+        hdrs = {"Content-Disposition": f'attachment; filename="{avg_id}{"_r18" if adult else ""}.html"'} if download else None
+        return FileResponse(fp, media_type="text/html", headers=hdrs)
+
+    def _lab_project() -> str:
+        return str(export_studio.load_settings(lab_work(LAB_ID), LAB_ID).get("project") or "")
+
+    # ---- 單張圖出動圖（不屬於任何作品，存在 works/_lab/single/）
+    @app.get("/api/lab/single")
+    def single_overview():
+        data = single_scene.overview(lab_work(LAB_ID))
+        data["options"] = single_scene.options()
+        return data
+
+    @app.post("/api/lab/single")
+    async def single_create(request: Request):
+        body = await request.json()
+        raw = str(body.get("image_b64") or "")
+        try:
+            image = base64.b64decode(raw.split(",", 1)[-1], validate=False) if raw else b""
+        except ValueError:
+            raise single_scene.SingleError("圖片資料不是 base64")
+        return single_scene.create(ctx.config, lab_work(LAB_ID), str(body.get("name") or ""), image)
+
+    @app.get("/api/lab/single/file")
+    def single_file(path: str):
+        return FileResponse(single_scene.file_path(lab_work(LAB_ID), path))
+
+    @app.get("/api/lab/single/{item_id}")
+    def single_get(item_id: str):
+        return single_scene.load(lab_work(LAB_ID), item_id)
+
+    @app.put("/api/lab/single/{item_id}/mask/{kind}")
+    async def single_mask(item_id: str, kind: str, request: Request):
+        body = await request.json()
+        raw = str(body.get("image_b64") or "")
+        if not raw:
+            raise single_scene.SingleError("沒有遮罩資料")
+        return single_scene.save_mask(ctx.config, lab_work(LAB_ID), item_id, kind, base64.b64decode(raw.split(",", 1)[-1]))
+
+    @app.delete("/api/lab/single/{item_id}/mask/{kind}")
+    def single_mask_clear(item_id: str, kind: str):
+        return single_scene.clear_mask(ctx.config, lab_work(LAB_ID), item_id, kind)
+
+    @app.post("/api/lab/single/{item_id}/auto-mask")
+    async def single_auto_mask(item_id: str):
+        work, config_now = lab_work(LAB_ID), ctx.config
+        single_scene.load(work, item_id)
+        backend = comfy_factory() if comfy_factory else art_gen.VendorBackend(config_now.comfyui_base_url)
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="streaming", asset=f"{item_id}:mask", index=1, total=1, event="start")
+            return {"mask_source": single_scene.auto_mask(config_now, work, backend, item_id, should_stop=lambda: j.stop_requested)["mask_source"]}
+        return jobs.start(LAB_ID, ART_JOB_KIND, [], "ComfyUI", run, save_record(work, config_now)).summary()
+
+    @app.post("/api/lab/single/{item_id}/faces")
+    async def single_faces(item_id: str, request: Request):
+        body = await request.json()
+        work, config_now = lab_work(LAB_ID), ctx.config
+        single_scene.load(work, item_id)
+        backend = comfy_factory() if comfy_factory else art_gen.VendorBackend(config_now.comfyui_base_url)
+        parts = [str(x) for x in body.get("parts") or []]
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="streaming", asset=f"{item_id}:faces", index=1, total=max(1, len(parts)), event="start")
+            res = single_scene.generate_faces(config_now, work, backend, item_id, parts, prompt=str(body.get("prompt") or ""),
+                                              strength=float(body.get("strength") or 0.5), should_stop=lambda: j.stop_requested)
+            return {"generated": res["generated"], "failed": res["failed"]}
+        return jobs.start(LAB_ID, ART_JOB_KIND, [], "ComfyUI", run, save_record(work, config_now)).summary()
+
+    @app.post("/api/lab/single/{item_id}/build")
+    async def single_build(item_id: str, request: Request):
+        return single_scene.build(ctx.config, lab_work(LAB_ID), item_id, await request.json())
+
+    @app.get("/api/lab/single/{item_id}/scene")
+    def single_scene_html(item_id: str, download: bool = False):
+        fp = single_scene.file_path(lab_work(LAB_ID), f"{item_id}/scene.html")
+        hdrs = {"Content-Disposition": f'attachment; filename="{item_id}_scene.html"'} if download else None
+        return FileResponse(fp, media_type="text/html", headers=hdrs)
+
+    @app.get("/api/runtime/status")
+    def runtime_status(force: bool = False):
+        return runtime_probe.status(ctx.config, force=force)
+
+    @app.get("/api/runtime/discover")
+    def runtime_discover():
+        return runtime_probe.discover_local_runtime(ctx.config.project_root)
+
+    @app.post("/api/runtime/llama/start")
+    async def runtime_llama_start(request: Request):
+        body = await request.json()
+        rt_cfg = getattr(ctx.config, "local_runtime", None) or {}
+        eng = str(body.get("engine") or "llama")
+        model_path = str(body.get("model_path") or "")
+        if model_path.lower().endswith(".basalt"):
+            eng = "basalt"
+        bin_path = str(body.get("bin_path") or "").strip()
+        if not bin_path and not body.get("bat_path"):
+            bin_path = str(rt_cfg.get("basalt_bin" if eng == "basalt" else "llama_bin") or "").strip()
+            if not bin_path:
+                disc = runtime_probe.discover_local_runtime(ctx.config.project_root)
+                bin_path = str((disc.get("bins") or {}).get(eng) or "")
+        extra_args = str(body.get("extra_args") or "").strip()
+        if not extra_args and model_path:
+            stem = Path(model_path).stem
+            extra_args = str((rt_cfg.get("model_args") or {}).get(stem) or "").strip()
+        port = int(body.get("port") or rt_cfg.get("port") or 8080)
+        return runtime_probe.start_local_engine(
+            engine=eng,
+            bin_path=bin_path,
+            model_path=model_path,
+            bat_path=str(body.get("bat_path") or ""),
+            port=port,
+            extra_args=extra_args,
+        )
+
+    @app.post("/api/runtime/llama/stop")
+    def runtime_llama_stop():
+        rt_cfg = getattr(ctx.config, "local_runtime", None) or {}
+        port = int(rt_cfg.get("port") or 8080)
+        return runtime_probe.stop_local_engine(port=port, force_port=True)
+
+    @app.post("/api/runtime/vram/release")
+    def runtime_vram_release():
+        return runtime_probe.release_vram(ctx.config, include_comfy=True)
+
+    @app.post("/api/runtime/comfy/free")
+    def runtime_comfy_free():
+        return runtime_probe.free_comfy_vram(ctx.config.comfyui_base_url)
+
+    # ---- 建議安裝模型清單與一鍵下載（部位偵測 ONNX 等）
+    @app.get("/api/models/recommended")
+    def models_recommended():
+        return {"items": part_detect.recommended_status(ctx.config.project_root, adult_mode=ctx.config.adult_mode)}
+
+    @app.post("/api/models/recommended/download")
+    async def models_recommended_download(request: Request):
+        body = await request.json()
+        return part_detect.download_recommended(ctx.config, ctx.config.project_root, str(body.get("id") or ""))
+
+    # ---- 視覺實驗室共用基礎畫風預設
+    @app.get("/api/lab/styles")
+    def lab_styles_list():
+        preset, custom = lab_styles.style_from_config(ctx.config)
+        return {"presets": lab_styles.STYLE_PRESETS, "default_preset": preset, "custom_tags": custom}
+
+    # ---- 視覺實驗室共用「插入小分鏡（Cut-in）」素材庫
+    @app.get("/api/lab/cutins")
+    def lab_cutins_list(short_id: str = ""):
+        work = lab_work(LAB_ID)
+        ov = (short_lab.short_dir(work, short_id) / "cutins") if short_id else None
+        return {"items": cutin_lib.list_cutins(work, adult_mode=ctx.config.adult_mode, override_dir=ov)}
+
+    @app.get("/api/lab/cutins/{cutin_id}/image")
+    def lab_cutin_image(cutin_id: str, short_id: str = ""):
+        work = lab_work(LAB_ID)
+        ov = (short_lab.short_dir(work, short_id) / "cutins") if short_id else None
+        return FileResponse(cutin_lib.cutin_file(work, cutin_id, override_dir=ov))
+
+    @app.post("/api/lab/cutins/upload")
+    async def lab_cutin_upload(request: Request):
+        body = await request.json()
+        raw_b64 = str(body.get("image_b64") or "")
+        if "," in raw_b64:
+            raw_b64 = raw_b64.split(",", 1)[1]
+        img_bytes = base64.b64decode(raw_b64)
+        return cutin_lib.upload_cutin(
+            ctx.config, lab_work(LAB_ID),
+            cutin_id=str(body.get("id") or body.get("label") or "custom"),
+            label=str(body.get("label") or ""),
+            image_bytes=img_bytes,
+            adult=bool(body.get("adult")),
+            pos=str(body.get("pos") or "tr"),
+        )
+
+    @app.post("/api/lab/cutins/{cutin_id}/generate")
+    async def lab_cutin_generate(cutin_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        backend = comfy_factory() if comfy_factory else art_gen.VendorBackend(config_now.comfyui_base_url)
+
+        def run(j: Any) -> dict[str, Any]:
+            short_id = str(body.get("short_id") or "").strip()
+            out_dir = (short_lab.short_dir(work, short_id) / "cutins") if short_id else None
+            char_tags = str(body.get("char_tags") or "").strip()
+            if short_id and not char_tags:
+                try:
+                    m = short_lab.load(work, short_id)
+                    cast = (m.get("plan") or {}).get("cast") or []
+                    lead = next((c for c in cast if c.get("gender") == "female"), cast[0] if cast else None)
+                    if lead and lead.get("core_tags"):
+                        char_tags = str(lead["core_tags"])
+                except Exception:
+                    pass
+            return cutin_lib.generate_cutin(
+                config_now, work, backend, cutin_id,
+                prompt_override=str(body.get("prompt") or ""),
+                style_id=str(body.get("style_preset") or ""),
+                char_tags=char_tags,
+                out_dir=out_dir,
+                should_stop=lambda: j.stop_requested,
+            )
+
+        return jobs.start(LAB_ID, ART_JOB_KIND, [], "ComfyUI", run, save_record(work, config_now)).summary()
+
+    @app.delete("/api/lab/cutins/{cutin_id}/local")
+    def lab_cutin_delete_local(cutin_id: str, short_id: str):
+        work = lab_work(LAB_ID)
+        fp = short_lab.short_dir(work, short_id) / "cutins" / f"{cutin_lib._safe_id(cutin_id)}.png"
+        if fp.is_file():
+            ctx.config.assert_writable(fp)
+            fp.unlink()
+        return {"ok": True}
+
+    @app.post("/api/lab/cutins/batch-generate")
+    async def lab_cutins_batch_generate(request: Request):
+        body = await request.json()
+        ids = [str(x).strip() for x in (body.get("ids") or []) if str(x).strip()]
+        if not ids:
+            raise StudioError("請至少勾選一個小分鏡項目")
+        scope = str(body.get("scope") or "shared").strip().lower()
+        short_id = str(body.get("short_id") or "").strip() if scope == "local" else ""
+        style_preset = str(body.get("style_preset") or "").strip()
+        work, config_now = lab_work(LAB_ID), ctx.config
+        backend = comfy_factory() if comfy_factory else art_gen.VendorBackend(config_now.comfyui_base_url)
+
+        def run(j: Any) -> dict[str, Any]:
+            out_dir = (short_lab.short_dir(work, short_id) / "cutins") if short_id else None
+            char_tags = ""
+            if short_id:
+                try:
+                    m = short_lab.load(work, short_id)
+                    cast = (m.get("plan") or {}).get("cast") or []
+                    lead = next((c for c in cast if c.get("gender") == "female"), cast[0] if cast else None)
+                    if lead and lead.get("core_tags"):
+                        char_tags = str(lead["core_tags"])
+                except Exception:
+                    pass
+            res: dict[str, Any] = {"generated": [], "failed": {}, "stopped": False}
+            for idx, cid in enumerate(ids, 1):
+                if j.stop_requested:
+                    res["stopped"] = True
+                    break
+                jobs.update(j, phase="streaming", asset=f"cutin:{cid}", index=idx, total=len(ids), event="start")
+                try:
+                    cutin_lib.generate_cutin(
+                        config_now, work, backend, cid,
+                        style_id=style_preset,
+                        char_tags=char_tags,
+                        out_dir=out_dir,
+                        should_stop=lambda: j.stop_requested,
+                    )
+                    res["generated"].append(cid)
+                except Exception as exc:
+                    res["failed"][cid] = str(exc)
+                    j.say(f"{cid}: {exc}")
+            if res["stopped"]:
+                j.request_stop()
+            return res
+
+        return jobs.start(LAB_ID, ART_JOB_KIND, [], "ComfyUI", run, save_record(work, config_now)).summary()
+
+    # ---- 單圖動態場景：部位自動偵測（臉／眼／口／胸／下陰／臀，並可自動產生彈性遮罩）
+    @app.post("/api/lab/single/{item_id}/detect-parts")
+    async def single_detect_parts(item_id: str, request: Request):
+        from PIL import Image as _PILImage
+        import io as _io
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work = lab_work(LAB_ID)
+        d = single_scene.folder(work, item_id)
+        src = d / "source.png"
+        if not src.is_file():
+            raise StudioError("找不到原圖")
+        with _PILImage.open(src) as im:
+            rgb = im.convert("RGB")
+            det = part_detect.detect_parts(rgb, ctx.config.project_root, adult_mode=ctx.config.adult_mode)
+            jiggle_saved = False
+            if ctx.config.adult_mode and body.get("make_jiggle", True):
+                jmask = part_detect.make_jiggle_mask_from_parts(rgb.size, det["parts"])
+                if jmask is not None:
+                    buf = _io.BytesIO()
+                    jmask.save(buf, "PNG")
+                    single_scene.save_mask(ctx.config, work, item_id, "jiggle", buf.getvalue())
+                    jiggle_saved = True
+        # 將偵測到的錨點與部位結果寫回 single.json，重新整理或重開頁面都不會消失
+        meta = single_scene.load(work, item_id)
+        opts = dict(meta.get("options") or {})
+        merged_anchors = {**(opts.get("fx_anchors") or {}), **(det.get("fx_anchors") or {})}
+        opts["fx_anchors"] = merged_anchors
+        meta["options"] = opts
+        meta["detected_parts"] = det.get("parts") or {}
+        single_scene._save(ctx.config, work, meta)
+        return {**det, "fx_anchors": merged_anchors, "jiggle_saved": jiggle_saved}
+
+    @app.post("/api/lab/single/{item_id}/wd14-tag")
+    def single_wd14_tag(item_id: str):
+        from PIL import Image as _PILImage
+        work = lab_work(LAB_ID)
+        src = single_scene.folder(work, item_id) / "source.png"
+        if not src.is_file():
+            raise StudioError("找不到原圖")
+        with _PILImage.open(src) as im:
+            res = part_detect.wd14_tag_image(im, ctx.config.project_root)
+        meta = single_scene.load(work, item_id)
+        meta["prompt"] = res["prompt"]
+        single_scene._save(ctx.config, work, meta)
+        return res
+
+    @app.post("/api/lab/single/{item_id}/plan-loop")
+    async def single_plan_loop(item_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        use_llm = bool(body.get("use_llm"))
+        llm = get_llm(str(body.get("executor") or "") or None, stage="avg_plan") if use_llm else None
+        return single_scene.plan_loop(
+            ctx.config, lab_work(LAB_ID), item_id,
+            prompt_text=str(body.get("prompt") or ""),
+            llm=llm,
+        )
+
+    # ---- 圖文差分 AVG：部位自動偵測（臉／眼／口／胸／下陰／臀，自動寫入 anchors）
+    @app.post("/api/lab/avg/{avg_id}/detect-parts")
+    @app.post("/api/books/{book_id}/avg/{avg_id}/detect-parts")
+    def avg_detect_parts(avg_id: str, book_id: str = LAB_ID):
+        from PIL import Image as _PILImage
+        work = lab_work(book_id)
+        d = avg_lab.folder(work, avg_id)
+        src = d / "source.png"
+        if not src.is_file():
+            raise StudioError("找不到原圖")
+        with _PILImage.open(src) as im:
+            det = part_detect.detect_parts(im.convert("RGB"), ctx.config.project_root, adult_mode=ctx.config.adult_mode)
+        meta = avg_lab.load(work, avg_id)
+        plan = meta.get("plan")
+        if isinstance(plan, dict):
+            existing = {a["id"]: a for a in (plan.get("anchors") or []) if isinstance(a, dict) and a.get("id")}
+            for ak, pt in (det.get("fx_anchors") or {}).items():
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    existing[ak] = {"id": ak, "x": float(pt[0]), "y": float(pt[1])}
+            plan["anchors"] = list(existing.values())
+            avg_lab.update_plan(ctx.config, work, avg_id, {"anchors": plan["anchors"]})
+        return det
+
+    # ---- 短篇小說匯入（CS JSON／MD／純文字 → 簡易人物卡＋多幕分鏡 → 多幕 HTML → 一鍵轉路線 A）
+    @app.get("/api/lab/short")
+    def short_overview():
+        return short_lab.overview(lab_work(LAB_ID), adult_mode=ctx.config.adult_mode)
+
+    @app.post("/api/lab/short")
+    async def short_create(request: Request):
+        body = await request.json()
+        return short_lab.create(
+            ctx.config, lab_work(LAB_ID),
+            title=str(body.get("title") or ""),
+            raw_text=str(body.get("raw_text") or ""),
+            filename=str(body.get("filename") or ""),
+        )
+
+    @app.get("/api/lab/short/file")
+    def short_file_route(path: str):
+        return FileResponse(short_lab.short_file(lab_work(LAB_ID), path))
+
+    @app.get("/api/lab/short/{short_id}")
+    def short_get(short_id: str):
+        return short_lab.load(lab_work(LAB_ID), short_id)
+
+    @app.post("/api/lab/short/{short_id}/plan")
+    async def short_plan(short_id: str, request: Request):
+        body = await request.json()
+        use_llm = body.get("use_llm", True) is not False
+        llm = get_llm(str(body.get("executor") or "") or None, stage="short_plan") if use_llm else None
+        rating = "r18" if (ctx.config.adult_mode and body.get("rating") == "r18") else "all"
+        scene_count = int(body.get("scene_count") or 5)
+        prompt_engine = str(body.get("prompt_engine") or "").strip().lower() or None
+        style_preset = body.get("style_preset")
+        res = short_lab.make_plan(
+            ctx.config, lab_work(LAB_ID), short_id, llm,
+            rating=rating, scene_count=scene_count, prompt_engine=prompt_engine,
+            style_preset=str(style_preset).strip() if style_preset is not None else None,
+        )
+        asp = str(body.get("aspect") or "")
+        if asp in ("landscape", "portrait") and res.get("plan"):
+            res = short_lab.update_plan(ctx.config, lab_work(LAB_ID), short_id, {"aspect": asp})
+        return res
+
+    @app.get("/api/lab/short/{short_id}/markdown")
+    def short_markdown(short_id: str):
+        meta = short_lab.load(lab_work(LAB_ID), short_id)
+        md = short_lab.export_markdown(meta)
+        return PlainTextResponse(md, media_type="text/markdown; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="{short_id}_storyboard.md"',
+        })
+
+    @app.put("/api/lab/short/{short_id}/plan")
+    async def short_plan_edit(short_id: str, request: Request):
+        return short_lab.update_plan(ctx.config, lab_work(LAB_ID), short_id, await request.json())
+
+    @app.post("/api/lab/short/{short_id}/images")
+    async def short_images(short_id: str, request: Request):
+        body = await request.json()
+        ids = [str(x) for x in (body.get("ids") or [])] or None
+        work, config_now = lab_work(LAB_ID), ctx.config
+        short_lab.load(work, short_id)
+        backend = comfy_factory() if comfy_factory else art_gen.VendorBackend(config_now.comfyui_base_url)
+
+        def run(j: Any) -> dict[str, Any]:
+            def progress(index: int, total: int, sid: str) -> None:
+                jobs.update(j, phase="streaming", asset=f"{short_id}:{sid}", index=index, total=total, event="start")
+            res = short_lab.generate_images(config_now, work, backend, short_id, ids, should_stop=lambda: j.stop_requested, progress=progress)
+            for name, message in res["failed"].items():
+                j.say(f"{name}: {message}")
+            if res["stopped"]:
+                j.request_stop()
+            return res
+        return jobs.start(LAB_ID, ART_JOB_KIND, [], "ComfyUI", run, save_record(work, config_now)).summary()
+
+    @app.post("/api/lab/short/{short_id}/to-avg/{scene_id}")
+    def short_to_avg(short_id: str, scene_id: str):
+        return short_lab.send_scene_to_avg(ctx.config, lab_work(LAB_ID), short_id, scene_id)
+
+    @app.post("/api/lab/short/{short_id}/detect-parts")
+    async def short_detect_parts(short_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        ids = [str(x) for x in (body.get("ids") or [])] or None
+        return short_lab.detect_scene_parts(ctx.config, lab_work(LAB_ID), short_id, ids)
+
+    @app.put("/api/lab/short/{short_id}/scene/{scene_id}/anchors")
+    async def short_scene_anchors(short_id: str, scene_id: str, request: Request):
+        body = await request.json()
+        return short_lab.update_scene_anchors(ctx.config, lab_work(LAB_ID), short_id, scene_id, body.get("fx_anchors") or {})
+
+    @app.put("/api/lab/short/{short_id}/scene/{scene_id}/prompt")
+    async def short_scene_prompt(short_id: str, scene_id: str, request: Request):
+        body = await request.json()
+        return short_lab.update_scene_prompt(
+            ctx.config, lab_work(LAB_ID), short_id, scene_id,
+            prompt=body.get("prompt"),
+            clothing_state=body.get("clothing_state"),
+        )
+
+    @app.post("/api/lab/short/{short_id}/build")
+    def short_build(short_id: str):
+        return short_lab.build_html(ctx.config, lab_work(LAB_ID), short_id)
+
+    @app.get("/api/lab/short/{short_id}/html")
+    def short_html(short_id: str, adult: bool = False, download: bool = False):
+        if adult and not ctx.config.adult_mode:
+            raise short_lab.ShortError("目前為一般向模式（SFW），請先到「設定 → 一般與路徑」啟用成人向內容")
+        fp = short_lab.html_file(lab_work(LAB_ID), short_id, adult)
+        hdrs = {"Content-Disposition": f'attachment; filename="{short_id}{"_r18" if adult else "_preview"}.html"'} if download else None
+        return FileResponse(fp, media_type="text/html", headers=hdrs)
+
+    @app.post("/api/lab/short/{short_id}/promote")
+    async def short_promote(short_id: str, request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        return short_lab.promote_to_book(ctx.config, lab_work(LAB_ID), short_id, book_id=str((body or {}).get("book_id") or "") or None)
+
+    @app.post("/api/lab/short/{short_id}/export-renpy")
+    async def short_export_renpy(short_id: str, request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        return short_lab.export_renpy_short(
+            ctx.config, lab_work(LAB_ID), short_id,
+            project_dir=str((body or {}).get("project") or "").strip() or None,
+        )
+
 
     # ---- 外觀（外型卡、頭像、畫風庫、wildcard）
     def wild_library() -> dict[str, list[str]]:
@@ -869,7 +1587,7 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
         body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
         executor = str(body.get("executor") or "").strip() or None
         try:
-            llm = get_llm(executor)
+            llm = get_llm(executor, stage="art_draft")
         except LlmError as exc:
             raise StudioError(str(exc)) from exc
         work = art_work(book_id)
@@ -978,7 +1696,7 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
     async def audio_draft(book_id: str, asset_id: str, request: Request):
         body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
         try:
-            llm = get_llm(str(body.get("executor") or "").strip() or None)
+            llm = get_llm(str(body.get("executor") or "").strip() or None, stage="art_draft")
             fields, warnings = audio_gen.draft_prompt(ctx.config, art_work(book_id), asset_id, llm)
         except LlmError as exc:
             raise StudioError(str(exc)) from exc
@@ -1287,7 +2005,10 @@ def main(argv: list[str] | None = None) -> int:
     from .config import DEFAULT_CONFIG_PATH
 
     config_path = Path(args.config) if args.config else DEFAULT_CONFIG_PATH
-    uvicorn.run(create_app(config, config_path=config_path, port=port), host="127.0.0.1", port=port, log_level="warning")
+    try:
+        uvicorn.run(create_app(config, config_path=config_path, port=port), host="127.0.0.1", port=port, log_level="warning")
+    finally:
+        runtime_probe._cleanup_proc()
     return 0
 
 

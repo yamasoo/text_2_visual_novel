@@ -76,7 +76,10 @@ def read_settings(config: Config, config_path: Path | None, running_port: int | 
             "suite_url": os.environ.get("SUITE_URL", "").strip().rstrip("/"),
             "ms_url": os.environ.get("MS_URL", "").strip().rstrip("/"),   # Manga Studio（漫畫已移出 T2VN）
         },
-        "features": {"legacy_comic": config.legacy_comic},
+        "features": {"legacy_comic": config.legacy_comic, "adult_mode": config.adult_mode},
+        "stage_llm": copy.deepcopy(config.stage_llm),
+        "local_runtime": copy.deepcopy(config.local_runtime),
+        "lab_style": copy.deepcopy(config.lab_style),
         "server": {"port": config.server_port, "running_port": running_port},
     }
 
@@ -204,16 +207,82 @@ def apply_settings(config_path: Path, changes: dict[str, Any]) -> Config:
     if (changes.get("server") or {}).get("port"):
         raw["server"] = {**(raw.get("server") or {}), "port": int(changes["server"]["port"])}
     features_in = changes.get("features")
-    if isinstance(features_in, dict) and "legacy_comic" in features_in:
+    if isinstance(features_in, dict):
         feats = dict(raw.get("features") or {})
-        if features_in["legacy_comic"]:
-            feats["legacy_comic"] = True
-        else:
-            feats.pop("legacy_comic", None)       # 預設就是關閉，不寫進檔案
+        for fk in ("legacy_comic", "adult_mode"):
+            if fk in features_in:
+                if features_in[fk]:
+                    feats[fk] = True
+                else:
+                    feats.pop(fk, None)       # 預設就是關閉，不寫進檔案
         if feats:
             raw["features"] = feats
         else:
             raw.pop("features", None)
+    stage_in = changes.get("stage_llm")
+    if isinstance(stage_in, dict):
+        stages = dict(raw.get("stage_llm") or {})
+        for sk, spec in stage_in.items():
+            if spec is None or spec == {}:
+                stages.pop(sk, None)
+                continue
+            if not isinstance(spec, dict):
+                raise SettingsError(f"stage_llm.{sk} must be an object")
+            entry: dict[str, Any] = {}
+            ex_val = str(spec.get("executor") or "").strip()
+            if ex_val:
+                entry["executor"] = ex_val
+            if spec.get("temperature") not in (None, ""):
+                entry["temperature"] = float(spec["temperature"])
+            if entry:
+                stages[sk] = entry
+            else:
+                stages.pop(sk, None)
+        if stages:
+            raw["stage_llm"] = stages
+        else:
+            raw.pop("stage_llm", None)
+    rt_in = changes.get("local_runtime")
+    if isinstance(rt_in, dict):
+        rt = dict(raw.get("local_runtime") or {})
+        for k in ("llama_bin", "basalt_bin"):
+            if k in rt_in:
+                v = str(rt_in[k] or "").strip()
+                if v:
+                    rt[k] = v
+                else:
+                    rt.pop(k, None)
+        if "port" in rt_in:
+            if rt_in["port"] in (None, ""):
+                rt.pop("port", None)
+            else:
+                rt["port"] = int(rt_in["port"])
+        if isinstance(rt_in.get("model_args"), dict):
+            margs = dict(rt.get("model_args") or {})
+            for mk, mv in rt_in["model_args"].items():
+                key = str(mk).strip()
+                if not key or not key.isascii():
+                    continue
+                val = str(mv or "").strip()
+                if val:
+                    margs[key] = val
+                else:
+                    margs.pop(key, None)
+            if margs:
+                rt["model_args"] = margs
+            else:
+                rt.pop("model_args", None)
+        if rt:
+            raw["local_runtime"] = rt
+        else:
+            raw.pop("local_runtime", None)
+    ls_in = changes.get("lab_style")
+    if isinstance(ls_in, dict):
+        ls = {k: str(ls_in.get(k) or "").strip() for k in ("preset", "custom_tags") if str(ls_in.get(k) or "").strip()}
+        if ls:
+            raw["lab_style"] = ls
+        else:
+            raw.pop("lab_style", None)
     if isinstance(changes.get("tagcomplete"), dict):
         tc = dict(raw.get("tagcomplete") or {})
         for key in ("tag_csv", "tag_zh_csv", "forge_dir"):

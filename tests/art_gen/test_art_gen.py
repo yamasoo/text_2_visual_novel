@@ -399,3 +399,47 @@ def test_refresh_manifest_works_with_cast_only_without_scenes(env):
     ids = {a["asset_id"] for a in manifest["assets"]}
     assert any(aid.startswith("headshot_") for aid in ids)
     assert any(aid.startswith("sprite_") for aid in ids)
+
+
+RGBA_LISTS = {"unet": ["anima-preview.safetensors"], "clip": ["qwen_3_06b_base.safetensors"],
+              "vae": ["qwen_image_vae.safetensors", "anima_rgba_vae.safetensors"], "lora": ["ANIMA\\anima_rgba_lora.safetensors"]}
+
+
+def _transparent(config, work, **comfy):
+    art_gen.save_art(config, work, {"comfy": {"transparent_sprite": True, **comfy}})
+
+
+def test_transparent_sprite_changes_only_sprites(env):
+    config, work = env
+    _transparent(config, work)
+    backend = Fake(lists=RGBA_LISTS)
+    assert not generate(config, work, backend, candidates=1).failed
+    bg, sprite = backend.calls
+    assert bg["profile"]["vae"] == "qwen_image_vae.safetensors" and bg["profile"]["loras"] == []
+    assert sprite["profile"]["vae"] == "anima_rgba_vae.safetensors"
+    assert [x["name"] for x in sprite["profile"]["loras"]] == ["ANIMA\\anima_rgba_lora.safetensors"]
+    assert "transparent background" in sprite["positive"] and "green background" not in sprite["positive"]
+    assert "drop shadow" in sprite["negative"] and "drop shadow" not in bg["negative"]
+
+
+def test_transparent_sprite_reports_missing_files_and_wrong_kind(env):
+    config, work = env
+    _transparent(config, work)
+    backend = Fake()
+    with pytest.raises(ArtGenError, match="anima_rgba_vae"):
+        generate(config, work, backend, candidates=1)
+    assert backend.calls == []
+    with pytest.raises(ArtGenError, match="Anima"):
+        art_gen.rgba_profile(Fake(lists=RGBA_LISTS), {"kind": "moss", "loras": []})
+
+
+def test_select_transparent_sprite_keeps_alpha(env):
+    config, work = env
+    folder = art_gen.candidate_dir(work, "sprite_ellie_neutral")
+    folder.mkdir(parents=True)
+    image = Image.new("RGBA", (672, 1568), (200, 200, 200, 40))
+    ImageDraw.Draw(image).rectangle([200, 300, 470, 1500], fill=(0, 200, 0, 255))
+    image.save(folder / "7.png")
+    done = select_candidate(config, work, "sprite_ellie_neutral", "7.png")
+    with Image.open(work / done["file"]) as out:
+        assert out.mode == "RGBA" and out.getpixel((2, 2))[3] == 0 and out.getpixel((400, 1590)) == (0, 200, 0, 255)

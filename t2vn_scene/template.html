@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>動態場景</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font:13px/1.5 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#eee}
+  canvas{display:block;width:100vw;height:100vh}
+  #panel{position:fixed;left:12px;bottom:12px;width:250px;max-height:88vh;overflow:auto;padding:10px 12px;border-radius:10px;background:rgba(10,12,16,.72);backdrop-filter:blur(6px);user-select:none}
+  #panel h1{margin:0 0 6px;font-size:13px;font-weight:600}
+  #panel label{display:flex;align-items:center;gap:6px;margin:3px 0}
+  #panel label span{width:50px;flex:none;color:#cfd3da}
+  #panel input[type=range]{flex:1;min-width:0}
+  #panel select{flex:1;min-width:0;background:#1b1f27;color:#eee;border:1px solid #3a404c;border-radius:5px;padding:2px 4px}
+  #panel .row{display:flex;flex-wrap:wrap;gap:2px 10px;margin:6px 0 2px}
+  #panel .row label{margin:0}
+  #panel button{background:#2a3140;color:#eee;border:1px solid #444c5c;border-radius:6px;padding:3px 9px;cursor:pointer;margin:4px 6px 0 0}
+  #panel button:hover{background:#364055}
+  #panel .sep{border-top:1px solid #2c323d;margin:8px 0 4px}
+  #hint{margin-top:6px;color:#9aa0aa;font-size:11px}
+  #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="err">這個瀏覽器不支援 WebGL2，請改用較新的 Chrome、Edge 或 Firefox。</div>
+<div id="panel"></div>
+
+<script>
+"use strict";
+const CFG = /*__CONFIG__*/null;
+const ASSETS = /*__ASSETS__*/null;
+document.title = CFG.title || "動態場景";
+
+/* ================= 設定 ================= */
+const P = new URLSearchParams(location.search);
+const TAU = Math.PI * 2;
+const LOOP = P.has("loop") ? Math.max(2, parseFloat(P.get("loop"))) : 0;   // 循環渲染：秒數
+const PERIOD = LOOP || 120;                                              // 所有週期性動作都對齊這個長度
+const SEED = P.has("seed") ? parseInt(P.get("seed")) : (CFG.seed || 7);
+const FIXED_T = P.has("t") ? parseFloat(P.get("t")) : null;
+const MANUAL = P.has("manual");                                          // 交給外部（render.py）逐格呼叫
+const BG_ASPECT = CFG.bgAspect, ZOOM = 1.05;
+const CH = CFG.character;                                                // null = 只有背景
+const STAGE = CFG.stage, SUN = CFG.sun;
+const WHOLE = STAGE.pose === "whole";                                    // 整張圖＋人物遮罩：人物層和背景同尺寸、直接疊合
+const POSEK = { stand: 1, sit: 0.8, recline: 0.5, lie: 0.25, whole: 0.5 }[STAGE.pose || "stand"] ?? 1;   // 髮／衣擺動幅度：躺越平越小
+if (P.has("feetx")) STAGE.feetX = Math.max(0, Math.min(1, parseFloat(P.get("feetx"))));   // 角色左右位置（0–1）
+const qf = (w) => Math.max(1, Math.round(w * PERIOD / TAU)) * TAU / PERIOD;   // 把頻率對齊到循環週期
+
+/* 風力等級 0–5 */
+const WIND_NAMES = ["無風", "微風", "和風", "強風", "大風", "暴風"];
+const WIND_SPEED = [0, 0.35, 0.8, 1.6, 2.8, 4.5];
+const windSpeed = (l) => { const a = Math.max(0, Math.min(5, l)), i = Math.floor(a), f = a - i; return WIND_SPEED[i] + (WIND_SPEED[Math.min(5, i + 1)] - WIND_SPEED[i]) * f; };
+
+/* 氣氛（色調／光線／霧） */
+const MOODS = {
+  neutral: { name: "原圖無濾鏡", exp: 1.00, sat: 1.00, tint: [1.00, 1.00, 1.00], rays: 0.0, mist: 0.0, bloom: 0.0, rimAmt: 0.0, rimCol: [1.00, 1.00, 1.00] },
+  day:  { name: "晴",   exp: 1.00, sat: 1.00, tint: [1.00, 1.00, 1.00], rays: 1.0, mist: 1.0, bloom: 1.0, rimAmt: 1.0, rimCol: [1.00, 0.85, 0.60] },
+  dusk: { name: "黃昏", exp: 0.94, sat: 1.08, tint: [1.12, 0.93, 0.78], rays: 1.3, mist: 1.0, bloom: 1.1, rimAmt: 1.2, rimCol: [1.00, 0.70, 0.40] },
+  rain: { name: "陰雨", exp: 0.78, sat: 0.70, tint: [0.90, 0.97, 1.08], rays: 0.1, mist: 1.6, bloom: 0.5, rimAmt: 0.2, rimCol: [0.75, 0.85, 1.00] },
+  snow: { name: "雪日", exp: 1.03, sat: 0.80, tint: [0.95, 0.99, 1.07], rays: 0.3, mist: 1.4, bloom: 0.9, rimAmt: 0.4, rimCol: [0.85, 0.92, 1.00] },
+  indoor_day:   { name: "室內·日光", exp: 0.93, sat: 1.00, tint: [1.03, 1.00, 0.95], rays: 0.8, mist: 0.45, bloom: 0.8, rimAmt: 0.6, rimCol: [1.00, 0.88, 0.70] },
+  indoor_night: { name: "室內·夜燈", exp: 0.55, sat: 0.95, tint: [1.12, 0.92, 0.72], rays: 0.0, mist: 0.4, bloom: 1.25, rimAmt: 0.8, rimCol: [1.00, 0.72, 0.42] },
+  candle:       { name: "燭光",     exp: 0.42, sat: 0.95, tint: [1.22, 0.86, 0.56], rays: 0.0, mist: 0.35, bloom: 1.4, rimAmt: 1.0, rimCol: [1.00, 0.62, 0.30] },
+  night:{ name: "夜",   exp: 0.36, sat: 0.80, tint: [0.62, 0.74, 1.15], rays: 0.0, mist: 0.8, bloom: 1.3, rimAmt: 0.5, rimCol: [0.45, 0.65, 1.00] },
+};
+/* 粒子種類 */
+const TYPES = {
+  dust:   { name: "光塵", shape: 0, add: 1, far: 90,  near: 36, size: [3, 7.5],  nearScale: 1.7, mode: "any",  life: [16, 26], vy: -0.006, wc: 0.35, wl: 0.3, wander: 0.02, alpha: 0.75, cols: [[1.0, 0.9, 0.7]], resp: 1 },
+  sakura: { name: "櫻花", shape: 1, add: 0, far: 42,  near: 22, size: [15, 22],  nearScale: 1.6, mode: "fall", vy: 0.065, wc: 1.0, wl: 0.6, wander: 0.03, alpha: 0.95, cols: [[1.0, 0.60, 0.74], [1.0, 0.72, 0.82], [0.98, 0.52, 0.68]], resp: 1, spin: 1.6, flip: 1 },
+  maple:  { name: "楓葉", shape: 2, add: 0, far: 24,  near: 14, size: [22, 34],  nearScale: 1.5, mode: "fall", vy: 0.07, wc: 1.1, wl: 0.6, wander: 0.04, alpha: 1.0, cols: [[0.86, 0.17, 0.10], [0.95, 0.42, 0.10], [0.93, 0.64, 0.15], [0.70, 0.10, 0.08]], resp: 1, spin: 2.0, flip: 1 },
+  leaf:   { name: "落葉", shape: 3, add: 0, far: 28,  near: 14, size: [20, 32],  nearScale: 1.5, mode: "fall", vy: 0.075, wc: 1.2, wl: 0.7, wander: 0.045, alpha: 1.0, cols: [[0.95, 0.78, 0.22], [0.52, 0.68, 0.20], [0.80, 0.55, 0.20], [0.38, 0.54, 0.18]], resp: 1, spin: 2.2, flip: 1 },
+  snow:   { name: "雪",   shape: 4, add: 0, far: 260, near: 90, size: [4, 9],  nearScale: 2.0, mode: "fall", vy: 0.07, wc: 0.6, wl: 0.4, wander: 0.025, alpha: 0.9, cols: [[1.0, 1.0, 1.0]], resp: 1 },
+  rain:   { name: "雨",   shape: 5, add: 0, far: 300, near: 120, size: [45, 90],  nearScale: 1.4, thick: 2.0, mode: "fall", vy: 1.7, wc: 2.2, wl: 0.1, wander: 0, alpha: 0.55, cols: [[0.82, 0.9, 1.0]], resp: 1 },
+  firefly:{ name: "螢火", shape: 6, add: 1, far: 26,  near: 12, size: [16, 34],  nearScale: 1.5, mode: "any",  life: [10, 18], vy: -0.004, wc: 0.1, wl: 0.1, wander: 0.06, alpha: 1.0, cols: [[0.75, 1.0, 0.40], [0.9, 1.0, 0.55]], resp: 0, pulse: 1 },
+  ember:  { name: "火星", shape: 7, add: 1, far: 50,  near: 22, size: [4, 9],    nearScale: 1.6, mode: "rise", vy: 0.10, wc: 0.5, wl: 0.4, wander: 0.03, alpha: 1.0, cols: [[1.0, 0.55, 0.15], [1.0, 0.70, 0.25]], resp: 0 },
+  steam:  { name: "茶煙", shape: 8, add: 0, far: 14,  near: 6,  size: [48, 96],  nearScale: 1.5, mode: "rise", vy: 0.045, wc: 0.5, wl: 0.5, wander: 0.05, alpha: 0.38, cols: [[0.96, 0.96, 0.98]], resp: 1 },
+  bokeh:  { name: "光斑", shape: 9, add: 1, far: 22,  near: 8,  size: [34, 78],  nearScale: 1.4, mode: "any",  life: [14, 24], vy: -0.003, wc: 0.05, wl: 0.05, wander: 0.025, alpha: 0.42, cols: [[1.0, 0.82, 0.55], [1.0, 0.70, 0.42], [0.95, 0.9, 0.75]], resp: 0, pulse: 1 },
+};
+const ORDER = ["dust", "sakura", "maple", "leaf", "snow", "rain", "firefly", "ember", "steam", "bokeh"];
+/* 預設（粒子組合＋風力＋氣氛） */
+const PRESETS = {
+  clear:   { name: "晴·光塵",     wind: 1, mood: "day",  mix: { dust: 1 } },
+  sakura:  { name: "春·櫻吹雪",   wind: 2, mood: "day",  mix: { sakura: 1, dust: 0.4 } },
+  leaf:    { name: "初夏·落葉",   wind: 2, mood: "day",  mix: { leaf: 1, dust: 0.5 } },
+  maple:   { name: "秋·楓葉",     wind: 3, mood: "dusk", mix: { maple: 1, leaf: 0.5, dust: 0.3 } },
+  snow:    { name: "冬·雪",       wind: 1, mood: "snow", mix: { snow: 1 } },
+  rain:    { name: "雨",          wind: 2, mood: "rain", mix: { rain: 1 } },
+  storm:   { name: "暴風雨",      wind: 5, mood: "rain", mix: { rain: 1.4, leaf: 0.6 } },
+  firefly: { name: "夏夜·螢火",   wind: 0, mood: "night",mix: { firefly: 1, dust: 0.2 } },
+  ember:   { name: "火星",        wind: 1, mood: "night",mix: { ember: 1, dust: 0.3 } },
+  window:  { name: "室內·窗光塵",   wind: 0, mood: "indoor_day",   mix: { dust: 1.5 } },
+  tea:     { name: "室內·茶煙",     wind: 0, mood: "indoor_day",   mix: { steam: 1, dust: 0.7 } },
+  lamp:    { name: "室內·夜燈光斑", wind: 0, mood: "indoor_night", mix: { bokeh: 1, dust: 0.5 } },
+  candle:  { name: "室內·燭光",     wind: 0, mood: "candle",       mix: { ember: 0.25, bokeh: 0.5, dust: 0.6 } },
+  none:    { name: "無粒子",      wind: 1, mood: "neutral",  mix: {} },
+};
+
+/* ================= 狀態 ================= */
+const panel = document.getElementById("panel");
+const $ = (id) => document.getElementById(id);
+const state = {
+  preset: "clear", mood: "day", wind: 1, density: 1,
+  mix: {}, par: 1, bloom: 0.5, rays: 0.7, mist: 0.9,
+  breathe: true, blink: true, talk: false, auto: true, windFx: true, water: true,
+  fitMode: P.get("fit") || (CFG.defaults && CFG.defaults.fit_mode) || (BG_ASPECT < 1.0 ? "fit" : "cover"),
+};
+const d0 = CFG.defaults || {};
+function setPreset(k) {
+  const p = PRESETS[k] || PRESETS.clear;
+  state.preset = k; state.mix = Object.assign({}, p.mix); state.wind = p.wind; state.mood = p.mood; syncUI();
+}
+setPreset(P.get("preset") || d0.preset || "clear");
+if (d0.wind != null) state.wind = d0.wind;
+if (d0.mood) state.mood = d0.mood;
+if (P.has("wind")) state.wind = Math.max(0, Math.min(5, parseFloat(P.get("wind"))));
+if (P.has("mood") && MOODS[P.get("mood")]) state.mood = P.get("mood");
+for (const k of ["par", "bloom", "rays", "mist", "density"]) if (d0[k] != null) state[k] = d0[k];
+if (P.has("particles")) { state.mix = {}; P.get("particles").split(",").forEach((s) => { if (TYPES[s]) state.mix[s] = 1; }); }
+if (P.has("density")) state.density = parseFloat(P.get("density"));
+if (P.get("talk") === "1") state.talk = true;
+
+/* ================= UI ================= */
+function buildUI() {
+  const opt = (o, sel) => Object.keys(o).map((k) => `<option value="${k}"${k === sel ? " selected" : ""}>${o[k].name}</option>`).join("");
+  panel.innerHTML = `
+  <h1>動態場景 <span id="fps" style="float:right;font-weight:400;color:#9aa0aa"></span></h1>
+  <label><span>預設</span><select id="preset">${opt(PRESETS, state.preset)}</select></label>
+  <label><span>氣氛</span><select id="mood">${opt(MOODS, state.mood)}</select></label>
+  <label><span>版面</span><select id="fitMode"><option value="fit"${state.fitMode === "fit" ? " selected" : ""}>完整顯示（直圖不裁切）</option><option value="cover"${state.fitMode === "cover" ? " selected" : ""}>填滿畫面</option></select></label>
+  <label><span>風力</span><input id="wind" type="range" min="0" max="5" step="1" value="${state.wind}"><b id="windN" style="width:34px;text-align:right"></b></label>
+  <div class="row" id="ptypes">${ORDER.map((k) => `<label><input type="checkbox" data-p="${k}">${TYPES[k].name}</label>`).join("")}</div>
+  <label><span>粒子量</span><input id="density" type="range" min="0" max="2" step="0.05" value="${state.density}"></label>
+  <div class="sep"></div>
+  <label><span>視差</span><input id="par" type="range" min="0" max="2" step="0.05" value="${state.par}"></label>
+  <label><span>泛光</span><input id="bloom" type="range" min="0" max="1.5" step="0.05" value="${state.bloom}"></label>
+  <label><span>光線</span><input id="rays" type="range" min="0" max="1.5" step="0.05" value="${state.rays}"></label>
+  <label><span>霧</span><input id="mist" type="range" min="0" max="1.5" step="0.05" value="${state.mist}"></label>
+  ${CH && !WHOLE ? `<label><span>人物位置</span><input id="charx" type="range" min="0.1" max="0.9" step="0.01" value="${STAGE.feetX}"></label>` : ""}
+  <div class="row">
+    ${CH ? `<label><input id="breathe" type="checkbox" checked>呼吸</label><label><input id="blink" type="checkbox" ${CH.eyes ? "checked" : "disabled"}>眨眼</label><label><input id="talk" type="checkbox" ${CH.mouth ? "" : "disabled"}>說話</label>` : ""}
+    <label><input id="auto" type="checkbox" checked>自動鏡頭</label>
+    <label><input id="windFx" type="checkbox" checked>風（髮衣／樹）</label>
+    <label><input id="water" type="checkbox" checked>水面與雲</label>
+  </div>
+  <button id="shot">截圖 PNG</button><button id="rec">錄影 WebM</button>
+  <div id="hint">滑鼠移動改變視角　H 隱藏面板　F 全螢幕<br>錄影為即時錄製；要無縫循環的 MP4／GIF 請用 render.py</div>`;
+  const bind = (id, key, num) => { const el = $(id); if (!el) return; el.addEventListener("input", () => { state[key] = num ? parseFloat(el.value) : el.checked; if (id === "wind") syncUI(); }); };
+  ["par", "bloom", "rays", "mist", "density", "wind"].forEach((k) => bind(k, k, true));
+  ["breathe", "blink", "talk", "auto", "windFx", "water"].forEach((k) => bind(k, k, false));
+  if ($("charx")) $("charx").addEventListener("input", (e) => { STAGE.feetX = parseFloat(e.target.value); });
+  $("preset").addEventListener("change", (e) => setPreset(e.target.value));
+  $("mood").addEventListener("change", (e) => { state.mood = e.target.value; });
+  $("fitMode").addEventListener("change", (e) => { state.fitMode = e.target.value; resize(); });
+  panel.querySelectorAll("[data-p]").forEach((el) => el.addEventListener("change", () => { state.mix[el.dataset.p] = el.checked ? 1 : 0; }));
+  $("shot").onclick = () => { wantShot = true; };
+  $("rec").onclick = toggleRecord;
+  syncUI();
+}
+function syncUI() {
+  if (!panel.firstChild) return;
+  const set = (id, v) => { const el = $(id); if (el) { if (el.type === "checkbox") el.checked = !!v; else el.value = v; } };
+  set("preset", state.preset); set("mood", state.mood); set("wind", state.wind); set("density", state.density);
+  if ($("windN")) $("windN").textContent = WIND_NAMES[Math.round(state.wind)];
+  panel.querySelectorAll("[data-p]").forEach((el) => { el.checked = (state.mix[el.dataset.p] || 0) > 0; });
+}
+if (P.get("ui") === "0") panel.style.display = "none";
+buildUI();
+addEventListener("keydown", (e) => {
+  if (e.key === "h" || e.key === "H") panel.style.display = panel.style.display === "none" ? "" : "none";
+  if (e.key === "f" || e.key === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+});
+
+/* Wallpaper Engine 屬性接口（在 WE 以外不會被呼叫） */
+window.wallpaperPropertyListener = {
+  applyUserProperties(p) {
+    panel.style.display = "none";
+    if (p.preset && PRESETS[p.preset.value]) setPreset(p.preset.value);
+    if (p.mood && MOODS[p.mood.value]) state.mood = p.mood.value;
+    if (p.wind) state.wind = Math.round(p.wind.value);
+    if (p.density) state.density = p.density.value;
+    if (p.parallax) state.par = p.parallax.value;
+    if (p.bloom) state.bloom = p.bloom.value;
+    if (p.rays) state.rays = p.rays.value;
+    if (p.mist) state.mist = p.mist.value;
+    if (p.autocam) state.auto = !!p.autocam.value;
+    syncUI();
+  },
+};
+
+/* ================= GL ================= */
+const canvas = $("c");
+const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+if (!gl) { $("err").style.display = "flex"; throw new Error("no webgl2"); }
+function compile(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + "\n" + src); return s; }
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(p, 0, "aPos"); gl.bindAttribLocation(p, 1, "aA"); gl.bindAttribLocation(p, 2, "aB"); gl.bindAttribLocation(p, 3, "aC");
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+  return { p, u };
+}
+const H = "#version 300 es\nprecision highp float;\n";
+const SHARED = `
+uniform float uLoop;
+float qw(float w){ float n=max(1.,floor(w*uLoop/6.2831853+0.5)); return n*6.2831853/uLoop; }
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float vnoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vnoise(p); p=p*2.03+17.1; a*=.5; } return s; }
+vec3 grade(vec3 c, vec3 et, float sat){ float l=dot(c,vec3(.299,.587,.114)); return mix(vec3(l),c,sat)*et; }`;
+const quadVS = H + `in vec2 aPos; out vec2 vUv;
+void main(){ vUv=aPos; gl_Position=vec4(aPos.x*2.-1.,1.-aPos.y*2.,0.,1.); }`;
+const stageVS = H + `in vec2 aPos; out vec2 vTc;
+uniform vec2 uCover,uOrigin,uSize,uShift; uniform float uFeetY,uBreath,uSway,uZoom;
+void main(){
+  vTc=aPos;
+  vec2 q=uOrigin+aPos*uSize;
+  q.y=uFeetY+(q.y-uFeetY)*uBreath;
+  q.x+=uSway*(uFeetY-q.y);
+  vec2 b=(q-0.5-uShift)*uZoom+0.5;
+  vec2 s=(b-0.5)/uCover+0.5;
+  gl_Position=vec4(s.x*2.-1.,1.-s.y*2.,0.,1.);
+}`;
+const partVS = H + `in vec2 aPos; in vec4 aA; in vec4 aB; in vec4 aC;
+uniform vec2 uRes;
+out vec2 vP; out float vAlpha; out float vFlip; out float vBlur; out vec4 vCol;
+void main(){
+  vec2 c=aPos*2.-1.; vP=c;
+  vec2 px=vec2(c.x*aA.z,c.y*aA.w);
+  float ca=cos(aB.x),sa=sin(aB.x);
+  px=vec2(ca*px.x-sa*px.y,sa*px.x+ca*px.y);
+  vec2 p=aA.xy*uRes+px;
+  gl_Position=vec4(p.x/uRes.x*2.-1.,1.-p.y/uRes.y*2.,0.,1.);
+  vAlpha=aB.y; vFlip=aB.z; vBlur=aB.w; vCol=aC;
+}`;
+const partFS = H + `in vec2 vP; in float vAlpha; in float vFlip; in float vBlur; in vec4 vCol; out vec4 o;
+uniform int uShape; uniform int uAdd;
+void main(){
+  vec2 p=vP; float soft=0.10+vBlur*0.5; float a=0.; vec3 col=vCol.rgb;
+  float f=max(0.2,abs(vFlip)); float shade=0.72+0.28*f;
+  if(uShape==0){ float r=length(p); a=pow(clamp(1.-r,0.,1.),2.); }
+  else if(uShape==1){
+    vec2 q=vec2(p.x*0.95,(p.y/f)*1.5); float d=length(q-vec2(-0.1,0.));
+    float notch=smoothstep(0.16,0.0,abs(q.y))*smoothstep(0.45,0.95,q.x);
+    a=smoothstep(1.,1.-soft*2.,d)*(1.-0.95*notch);
+    col=mix(col,vec3(1.,0.93,0.95),smoothstep(0.2,-1.,q.x)*0.45)*shade;
+  } else if(uShape==2){
+    vec2 q=vec2(p.x,p.y/f); float r=length(q); float th=atan(q.y,q.x);
+    float lobe=0.58+0.42*pow(abs(cos(2.5*th)),0.7);
+    float m=smoothstep(lobe,lobe-soft*1.2,r)*step(0.0,r);
+    float stem=smoothstep(0.045,0.0,abs(q.y))*step(-1.0,q.x)*step(q.x,-0.45);
+    float vein=smoothstep(0.05,0.0,abs(sin(2.5*th)))*step(r,lobe);
+    a=max(m,stem*0.9); col=col*(1.-0.28*vein)*shade*(0.92+0.16*vCol.a);
+  } else if(uShape==3){
+    vec2 q=vec2(p.x,p.y/f); float h=0.46*pow(clamp(1.-q.x*q.x,0.,1.),0.8);
+    a=smoothstep(h,h-soft*0.8,abs(q.y))*step(abs(q.x),1.);
+    float rib=smoothstep(0.04,0.0,abs(q.y));
+    col=col*(1.-0.22*rib)*shade*(0.9+0.2*vCol.a);
+  } else if(uShape==4){ float r=length(p); a=1.-smoothstep(0.3,1.,r); a*=a; }
+  else if(uShape==5){ float lf=smoothstep(-1.,0.7,p.x); a=lf*(1.-smoothstep(0.,1.,abs(p.y))); }
+  else if(uShape==6){ float r=length(p); a=exp(-r*r*6.)+0.35*exp(-r*r*1.6); col=mix(col,vec3(1.),exp(-r*r*40.)*0.8); }
+  else if(uShape==7){ float r=length(p); a=exp(-r*r*9.)+0.25*exp(-r*r*2.); col=mix(col,vec3(1.,0.9,0.5),exp(-r*r*50.)); }
+  else if(uShape==8){ float r=length(p); a=pow(clamp(1.-r,0.,1.),1.6)*(0.7+0.3*sin(p.x*3.+p.y*2.+vCol.a*6.)); }
+  else { float r=length(p); a=(1.-smoothstep(0.80,1.0,r))*(0.55+0.45*smoothstep(0.55,0.95,r)); }
+  a=clamp(a,0.,1.)*vAlpha;
+  if(uAdd==1) o=vec4(col*a,1.); else o=vec4(col*a,a);
+}`;
+
+const progs = {
+  bg: program(quadVS, H + SHARED + `in vec2 vUv; out vec4 o;
+uniform sampler2D uBg,uMaps; uniform vec2 uCover,uCam; uniform float uT,uPar,uWater,uSky,uSway,uSat,uFit; uniform vec3 uET;
+void main(){
+  vec2 b=(vUv-0.5)*uCover+0.5;
+  if(uFit>0.5 && (b.x<0.||b.x>1.||b.y<0.||b.y>1.)){
+    vec2 bgCov=vec2(1./max(1.,uCover.x),1./max(1.,uCover.y));
+    vec2 s=clamp((vUv-0.5)*bgCov+0.5,0.04,0.96);
+    vec3 bg=texture(uBg,s).rgb*0.20;
+    bg+=(texture(uBg,clamp(s+vec2(0.028,0.),0.01,0.99)).rgb+texture(uBg,clamp(s-vec2(0.028,0.),0.01,0.99)).rgb+
+         texture(uBg,clamp(s+vec2(0.,0.028),0.01,0.99)).rgb+texture(uBg,clamp(s-vec2(0.,0.028),0.01,0.99)).rgb)*0.12;
+    bg+=(texture(uBg,clamp(s+vec2(0.056,0.056),0.01,0.99)).rgb+texture(uBg,clamp(s-vec2(0.056,0.056),0.01,0.99)).rgb+
+         texture(uBg,clamp(s+vec2(0.056,-0.056),0.01,0.99)).rgb+texture(uBg,clamp(s+vec2(-0.056,0.056),0.01,0.99)).rgb)*0.08;
+    float ef=1.-0.45*smoothstep(0.25,0.95,length(vUv-0.5));
+    o=vec4(grade(bg,uET*0.28*ef,uSat*0.65),1.); return;
+  }
+  vec3 m=texture(uMaps,b).rgb;
+  float d=m.r;
+  vec2 uv=uFit>0.5 ? b : (b-0.5)/${ZOOM.toFixed(3)}+0.5;
+  uv+=uCam*(d-0.35)*0.018*uPar;
+  uv.x+=uSway*0.0011*(0.4+d)*sin(uT*qw(0.8)+b.y*5.+b.x*3.)*(1.-b.y*0.8);
+  uv.x+=uSky*m.b*0.006*sin(uT*qw(0.12)+b.y*3.+b.x*2.);
+  uv.y+=uSky*m.b*0.002*sin(uT*qw(0.09)+b.x*4.);
+  float w=m.g*uWater;
+  uv.y+=w*(sin(b.x*90.+uT*qw(1.6))*0.0012+sin(b.x*37.-uT*qw(1.1)+b.y*20.)*0.0009);
+  uv.x+=w*sin(b.y*120.+uT*qw(1.2))*0.0008;
+  vec3 c=texture(uBg,uv).rgb;
+  float sp=sin(b.x*260.+uT*qw(2.1))*sin(b.y*430.-uT*qw(2.7))*sin(b.x*90.+b.y*50.+uT*qw(0.7));
+  c+=w*smoothstep(0.62,0.95,sp)*vec3(1.,0.92,0.75)*0.2;
+  o=vec4(grade(c,uET,uSat),1.);
+}`),
+  rays: program(quadVS, H + SHARED + `in vec2 vUv; out vec4 o; uniform vec2 uCover; uniform float uT,uAmt; uniform vec3 uET;
+void main(){
+  vec2 b=(vUv-0.5)*uCover+0.5;
+  vec2 v=(b-vec2(${SUN[0]},${SUN[1]}))*vec2(1.78,1.);
+  float len=length(v), ang=atan(v.y,v.x);
+  float r1=0.5+0.5*sin(ang*26.+sin(ang*5.+uT*qw(0.15))*2.+uT*qw(0.05));
+  float r2=0.5+0.5*sin(ang*9.-uT*qw(0.08));
+  float rays=pow(r1*r2,1.5);
+  vec3 col=vec3(1.,0.82,0.5)*(rays*exp(-len*1.6)*0.42+exp(-len*5.)*0.35)*uAmt;
+  o=vec4(col,1.);
+}`),
+  mist: program(quadVS, H + SHARED + `in vec2 vUv; out vec4 o; uniform vec2 uCover; uniform float uOff,uOff2,uXs,uAmt,uLo,uHi,uStr; uniform vec3 uET;
+float mn(vec2 b,float off){ return fbm(vec2(b.x*3.,b.y*12.)+vec2(off,0.)); }
+void main(){
+  vec2 b=(vUv-0.5)*uCover+0.5;
+  float n=mn(b,uOff);
+  if(uXs>=0.) n=mix(n,mn(b,uOff2),uXs);
+  float band=smoothstep(uLo,uLo+0.07,b.y)*(1.-smoothstep(uHi-0.1,uHi,b.y));
+  float a=clamp(n*band*uStr*uAmt,0.,1.);
+  o=vec4(vec3(0.86,0.93,1.)*uET*a,a);
+}`),
+  stage: program(stageVS, H + SHARED + `in vec2 vTc; out vec4 o;
+uniform sampler2D uTex,uMotion; uniform float uT,uFlutter,uRim,uSat,uHasMotion,uAmp; uniform vec3 uET,uRimCol; uniform vec2 uTexel;
+void main(){
+  vec2 tc=vTc;
+  if(uHasMotion>0.5){                                       // 擺動遮罩：只有頭髮／衣服（白）會動，身體不動
+    float mk=texture(uMotion,vTc).r;
+    float am=mk*uFlutter*uAmp;                              // 波沿著髮絲方向傳遞（空間頻率高），不是整塊平移
+    tc.x+=(sin(uT*qw(1.1)+tc.y*17.+tc.x*10.)*0.0042+sin(uT*qw(1.9)+tc.y*31.+tc.x*19.)*0.0014)*am;
+    tc.y+=sin(uT*qw(0.8)+tc.x*14.+tc.y*7.)*0.0018*am;
+  } else {
+    tc.x+=sin(uT*qw(1.1)+tc.y*9.)*0.0016*smoothstep(0.22,0.75,tc.y)*uFlutter;
+  }
+  vec4 c=texture(uTex,tc);
+  vec4 r=c;
+  r.rgb=grade(r.rgb,uET*vec3(1.04,1.0,0.94),uSat);
+  float a2=texture(uTex,tc+vec2(6.,-4.)*uTexel).a;
+  float rim=clamp(c.a-a2,0.,1.)*uRim;
+  r.rgb+=uRimCol*rim*0.55;
+  o=vec4(min(r.rgb,vec3(1.)),r.a);
+}`),
+  shadow: program(stageVS, H + `in vec2 vTc; out vec4 o; uniform float uA;
+void main(){ float d=length(vTc*2.-1.); float a=uA*pow(clamp(1.-d,0.,1.),1.4); o=vec4(vec3(0.02,0.03,0.07)*a,a); }`),
+  part: program(partVS, partFS),
+  bright: program(quadVS, H + `in vec2 vUv; out vec4 o; uniform sampler2D uTex;
+void main(){ vec3 c=texture(uTex,vUv).rgb; float l=max(max(c.r,c.g),c.b); o=vec4(c*smoothstep(0.86,1.05,l),1.); }`),
+  blur: program(quadVS, H + `in vec2 vUv; out vec4 o; uniform sampler2D uTex; uniform vec2 uDir;
+void main(){ vec3 s=texture(uTex,vUv).rgb*0.227;
+  s+=(texture(uTex,vUv+uDir*1.385).rgb+texture(uTex,vUv-uDir*1.385).rgb)*0.3162;
+  s+=(texture(uTex,vUv+uDir*3.231).rgb+texture(uTex,vUv-uDir*3.231).rgb)*0.0703;
+  o=vec4(s,1.); }`),
+  post: program(quadVS, H + SHARED + `in vec2 vUv; out vec4 o;
+uniform sampler2D uScene,uBloom; uniform float uT,uBloomAmt,uGrain; uniform vec2 uRes;
+void main(){
+  vec2 c=vUv-0.5; vec2 f=vec2(vUv.x,1.-vUv.y);
+  float ca=0.0012*dot(c,c)*4.;
+  vec3 col=vec3(texture(uScene,f+c*ca*vec2(1.,-1.)).r,texture(uScene,f).g,texture(uScene,f-c*ca*vec2(1.,-1.)).b);
+  col+=texture(uBloom,f).rgb*uBloomAmt;
+  float l=dot(col,vec3(.299,.587,.114));
+  col=mix(col,col*vec3(1.05,1.,0.93),smoothstep(0.5,1.,l));
+  col=mix(col*vec3(0.96,1.,1.04),col,smoothstep(0.,0.45,l));
+  col*=1.-0.38*smoothstep(0.35,0.95,length(c*vec2(1.,1.2)));
+  col+=(hash(vUv*uRes+fract(uT)*91.7)-0.5)*uGrain;
+  o=vec4(col,1.);
+}`),
+};
+
+/* 幾何 */
+const quadVAO = gl.createVertexArray(); gl.bindVertexArray(quadVAO);
+const quadBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const instBuf = gl.createBuffer();
+const instVAO = gl.createVertexArray(); gl.bindVertexArray(instVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+for (let k = 0; k < 3; k++) { gl.enableVertexAttribArray(1 + k); gl.vertexAttribPointer(1 + k, 4, gl.FLOAT, false, 48, k * 16); gl.vertexAttribDivisor(1 + k, 1); }
+gl.bindVertexArray(quadVAO);
+
+function loadImage(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("圖片載入失敗")); i.src = src; }); }
+function makeTexture(img, premultiply, mip) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  if (mip) gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function makeTarget(w, h) {
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return { tex, fb, w, h };
+}
+function defaultMaps() {            // 沒有地圖時：深度＝由遠(上)到近(下)的漸層，沒有水面與天空遮罩
+  const c = document.createElement("canvas"); c.width = 4; c.height = 64;
+  const g = c.getContext("2d"), im = g.createImageData(4, 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 4; x++) { const i = (y * 4 + x) * 4; im.data[i] = Math.round(255 * (0.1 + 0.8 * y / 63)); im.data[i + 3] = 255; }
+  g.putImageData(im, 0, 0); return c;
+}
+
+/* ================= 粒子 ================= */
+function hf(a, b, c) {                // 確定性亂數 0..1
+  let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(c, 2246822519) + Math.imul(SEED, 1013904223)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h = (h ^ (h >>> 16)) >>> 0; return h / 4294967296;
+}
+const parts = {};
+ORDER.forEach((k, ti) => {
+  const T = TYPES[k], list = [], total = T.far + T.near;
+  for (let i = 0; i < total; i++) {
+    const id = ti * 10000 + i, near = i >= T.far, R = (j) => hf(id, 777, j);
+    const lifeNat = T.mode === "any" ? T.life[0] + R(1) * (T.life[1] - T.life[0]) : (T.mode === "rise" ? 1.3 / T.vy : 1.3 / T.vy) * (0.8 + R(1) * 0.45);
+    list.push({
+      id, near, idx: near ? i - T.far : i, lifeNat, o: R(2), z: near ? 0.7 + R(3) * 0.3 : 0.05 + R(3) * 0.45,
+      size: T.size[0] + R(4) * (T.size[1] - T.size[0]), ci: Math.floor(R(5) * T.cols.length), seed: R(6),
+      kw: 1 + Math.floor(R(7) * 3), pw: R(8) * TAU, ang0: R(9) * TAU, spin: (R(10) * 2 - 1) * (T.spin || 0),
+      kf: 1 + Math.floor(R(11) * 3), pf: R(12) * TAU,
+    });
+  }
+  parts[k] = list;
+});
+const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const buffers = {};   // `${type}:${far|near}` -> Float32Array
+
+let W = 0, H2 = 0, cover = [1, 1], targets = null;
+const cam = { x: 0, y: 0 }, mouse = { x: 0, y: 0, last: -99 };
+addEventListener("pointermove", (e) => { mouse.x = (e.clientX / innerWidth) * 2 - 1; mouse.y = (e.clientY / innerHeight) * 2 - 1; mouse.last = performance.now() / 1000; });
+const shiftFor = (depth, par) => [cam.x * (depth - 0.35) * 0.018 * par, cam.y * (depth - 0.35) * 0.018 * par];
+function toScreen(qx, qy, depth, par) {
+  const s = shiftFor(depth, par);
+  const bx = (qx - 0.5 - s[0]) * ZOOM + 0.5, by = (qy - 0.5 - s[1]) * ZOOM + 0.5;
+  return [(bx - 0.5) / cover[0] + 0.5, (by - 0.5) / cover[1] + 0.5];
+}
+/* 一次算好全部粒子：位置只取決於 t、風、種子，所以任何時間點都能直接算出來，也能無縫循環 */
+function buildParticles(t, ctx) {
+  const pxs = H2 / 1080;
+  for (const k of ORDER) {
+    const T = TYPES[k], mv = (state.mix[k] || 0) * state.density, out = { far: [], near: [] };
+    if (mv > 0) {
+      const cnt = { far: Math.ceil(T.far * Math.min(mv, 2)), near: Math.ceil(T.near * Math.min(mv, 2)) };
+      for (const p of parts[k]) {
+        if (p.idx >= cnt[p.near ? "near" : "far"]) continue;
+        const Lnat = p.lifeNat / (1 + 0.6 * ctx.wsDisc * T.wl);
+        const n = Math.max(1, Math.round(PERIOD / Lnat)), L = PERIOD / n;
+        const u = t / L + p.o, c = Math.floor(u), ph = u - c, cc = ((c % n) + n) % n;
+        const r0 = hf(p.id, cc, 1), r1 = hf(p.id, cc, 2);
+        const vxw = T.wc * 0.05 * ctx.ws * ctx.gust, D = vxw * L;
+        const lo = D > 0 ? -0.15 - D : -0.15, hi = D > 0 ? 1.15 : 1.15 - D;
+        let x = lo + r0 * (hi - lo) + vxw * ph * L, y, env;
+        const wob = T.wander * (1 + 0.3 * ctx.ws) * Math.sin(TAU * p.kw * ph + p.pw);
+        if (T.mode === "fall") { y = -0.1 + 1.3 * ph; env = sstep(0, 0.03, ph) * (1 - sstep(0.97, 1, ph)); }
+        else if (T.mode === "rise") { y = 1.1 - 1.25 * ph; env = sstep(0, 0.03, ph) * (1 - sstep(0.9, 1, ph)); }
+        else { y = r1 + T.vy * ph * L; env = sstep(0, 0.25, ph) * (1 - sstep(0.75, 1, ph)); }
+        x += wob;
+        let alpha = T.alpha * env;
+        if (T.pulse) alpha *= 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(TAU * (2 + p.kw) * ph + p.pw));
+        if (alpha < 0.004) continue;
+        const s = p.size * (p.near ? T.nearScale : 1) * pxs, sc = toScreen(x, y, p.z, state.par);
+        let w = s, h = s, ang = p.ang0 + p.spin * ph * L, flip = 1;
+        if (T.shape === 5) { const dx = vxw * W, dy = (1.3 / L) * H2; ang = Math.atan2(dy, dx); w = s; h = T.thick * pxs * (p.near ? 1.4 : 1); }
+        else if (T.flip) flip = Math.cos(TAU * p.kf * ph + p.pf);
+        const col = T.cols[p.ci], rm = T.resp ? ctx.et : [1, 1, 1];
+        out[p.near ? "near" : "far"].push(sc[0], sc[1], w, h, ang, alpha, flip, p.near ? 0.5 : 0.08,
+          Math.min(1, col[0] * rm[0]), Math.min(1, col[1] * rm[1]), Math.min(1, col[2] * rm[2]), p.seed);
+      }
+    }
+    buffers[k + ":far"] = Float32Array.from(out.far); buffers[k + ":near"] = Float32Array.from(out.near);
+  }
+}
+function drawParticles(layer) {
+  const u = (gl.useProgram(progs.part.p), progs.part.u);
+  gl.uniform2f(u.uRes, W, H2);
+  gl.bindVertexArray(instVAO);
+  for (const k of ORDER) {
+    const arr = buffers[k + ":" + layer]; if (!arr || !arr.length) continue;
+    const T = TYPES[k];
+    gl.uniform1i(u.uShape, T.shape); gl.uniform1i(u.uAdd, T.add);
+    gl.blendFunc(gl.ONE, T.add ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindBuffer(gl.ARRAY_BUFFER, instBuf); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, arr.length / 12);
+  }
+  gl.bindVertexArray(quadVAO);
+}
+
+/* ================= 時間與狀態 ================= */
+const rng32 = (a) => () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const blinkTimes = (() => { const r = rng32(SEED * 7 + 1), a = []; let x = 1.2 + r() * 1.5; while (x < PERIOD - 0.4) { a.push(x); x += 2.4 + r() * 3.0; } return a; })();
+const forceBlink = P.get("blink") === "1";
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+let moodCur = null, windCur = 0, mistOff = 0, lastT = null, fpsAcc = 0, fpsN = 0, wantShot = false;
+
+function updateState(t, dt, fixed) {
+  const m = MOODS[state.mood], wt = windSpeed(state.wind);
+  if (!moodCur || fixed) { moodCur = JSON.parse(JSON.stringify(m)); windCur = wt; }
+  else {
+    const k = Math.min(1, dt * 2.2);
+    for (const f of ["exp", "sat", "rays", "mist", "bloom", "rimAmt"]) moodCur[f] = lerp(moodCur[f], m[f], k);
+    for (const f of ["tint", "rimCol"]) moodCur[f] = moodCur[f].map((v, i) => lerp(v, m[f][i], k));
+    windCur = lerp(windCur, wt, Math.min(1, dt * 1.5));
+  }
+  const mistSpeed = 0.012 + 0.03 * windCur;
+  if (fixed) mistOff = mistSpeed * t; else mistOff += mistSpeed * dt;
+  const auto = state.auto || fixed;
+  const tx0 = Math.sin(qf(0.13) * t) * 0.8 + Math.sin(qf(0.31) * t) * 0.2, ty0 = Math.sin(qf(0.09) * t + 1) * 0.4;
+  const useMouse = !fixed && (performance.now() / 1000 - mouse.last < 3 || !state.auto);
+  const tx = useMouse ? mouse.x : tx0, ty = useMouse ? mouse.y * 0.6 : ty0;
+  if (fixed) { cam.x = tx; cam.y = ty; } else { const k = Math.min(1, dt * 2.5); cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k; }
+  const gust = state.windFx ? Math.max(0.25, 1 + 0.35 * Math.sin(qf(0.37) * t) + 0.2 * Math.sin(qf(0.91) * t + 1.3)) : 1;
+  const ws = state.windFx ? windCur : 0;
+  const et = moodCur.tint.map((v) => v * moodCur.exp);
+  return { ws, wsDisc: state.windFx ? windSpeed(Math.round(state.wind)) : 0, gust, et, mistSpeed };
+}
+
+/* ================= 繪製 ================= */
+let tex = {}, resizeNeeded = true;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.min(Math.round(innerWidth * dpr), 2560); H2 = Math.round(W * innerHeight / innerWidth);
+  canvas.width = W; canvas.height = H2;
+  const sa = W / H2;
+  if (state.fitMode === "fit") {
+    cover = sa > BG_ASPECT ? [sa / BG_ASPECT, 1] : [1, BG_ASPECT / sa];
+  } else {
+    cover = sa > BG_ASPECT ? [1, BG_ASPECT / sa] : [sa / BG_ASPECT, 1];
+  }
+  targets = { scene: makeTarget(W, H2), a: makeTarget(Math.max(2, W >> 2), Math.max(2, H2 >> 2)), b: makeTarget(Math.max(2, W >> 2), Math.max(2, H2 >> 2)) };
+}
+addEventListener("resize", resize);
+const use = (p) => { gl.useProgram(p.p); return p.u; };
+function bindTex(unit, t2) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t2); }
+function drawQuad() { gl.bindVertexArray(quadVAO); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+
+function render(t, ctx) {
+  const par = state.par, uT = t % PERIOD, water = state.water ? 1 : 0, M = moodCur;
+  const loopU = (u) => gl.uniform1f(u.uLoop, PERIOD);
+  gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, targets.scene.fb); gl.viewport(0, 0, W, H2);
+
+  gl.disable(gl.BLEND);                                        // 1 背景
+  let u = use(progs.bg); loopU(u);
+  bindTex(0, tex.bg); bindTex(1, tex.maps); gl.uniform1i(u.uBg, 0); gl.uniform1i(u.uMaps, 1);
+  gl.uniform2f(u.uCover, cover[0], cover[1]); gl.uniform2f(u.uCam, cam.x, cam.y);
+  gl.uniform1f(u.uT, uT); gl.uniform1f(u.uPar, par); gl.uniform1f(u.uWater, water); gl.uniform1f(u.uSky, water);
+  gl.uniform1f(u.uSway, Math.min(ctx.ws, 3.2) * ctx.gust); gl.uniform1f(u.uSat, M.sat); gl.uniform1f(u.uFit, state.fitMode === "fit" ? 1 : 0); gl.uniform3f(u.uET, ctx.et[0], ctx.et[1], ctx.et[2]);
+  drawQuad();
+  gl.enable(gl.BLEND);
+
+  gl.blendFunc(gl.ONE, gl.ONE);                                // 2 光線
+  u = use(progs.rays); loopU(u); gl.uniform2f(u.uCover, cover[0], cover[1]); gl.uniform1f(u.uT, uT); gl.uniform1f(u.uAmt, state.rays * M.rays); drawQuad();
+
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);                // 3 遠景霧＋遠景粒子
+  const mist = (lo, hi, str) => {
+    const m = use(progs.mist); loopU(m);
+    gl.uniform2f(m.uCover, cover[0], cover[1]); gl.uniform1f(m.uOff, mistOff);
+    gl.uniform1f(m.uOff2, mistOff - ctx.mistSpeed * PERIOD); gl.uniform1f(m.uXs, LOOP ? uT / LOOP : -1);
+    gl.uniform1f(m.uAmt, state.mist * M.mist); gl.uniform1f(m.uLo, lo); gl.uniform1f(m.uHi, hi); gl.uniform1f(m.uStr, str);
+    gl.uniform3f(m.uET, ctx.et[0], ctx.et[1], ctx.et[2]); drawQuad();
+  };
+  mist(0.58, 0.86, 0.55);
+  buildParticles(t, ctx);
+  drawParticles("far");
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  if (CH) {                                                    // 4 影子＋角色
+    gl.bindVertexArray(quadVAO);
+    const ch = WHOLE ? 1 : STAGE.height, cw = WHOLE ? 1 : ch * CH.aspect / BG_ASPECT, fy = WHOLE ? 1 : STAGE.feetY;
+    const fx = WHOLE ? 0.5 : Math.min(1 - cw / 2 - 0.02, Math.max(cw / 2 + 0.02, STAGE.feetX));          // 寬的姿勢不要被切出畫面
+    const sh = shiftFor(STAGE.depth, par), sc = cw / 0.2306;
+    const breathe = state.breathe ? 1 + 0.004 * (1 - Math.cos(qf(TAU / 4) * t)) : 1;
+    const wsc = Math.min(ctx.ws, 3) * ctx.gust;
+    const sway = state.windFx ? 0.002 * wsc * POSEK * Math.sin(qf(0.55) * t) : 0;
+    const dir = Math.max(-1, Math.min(1, (fx - SUN[0]) * 2.5));
+    const stage = (prog, ox, oy, sx, sy, br, sw) => {
+      const s = use(prog);
+      gl.uniform2f(s.uCover, cover[0], cover[1]); gl.uniform2f(s.uOrigin, ox, oy); gl.uniform2f(s.uSize, sx, sy); gl.uniform2f(s.uShift, sh[0], sh[1]);
+      gl.uniform1f(s.uFeetY, fy); gl.uniform1f(s.uBreath, br); gl.uniform1f(s.uSway, sw); gl.uniform1f(s.uZoom, state.fitMode === "fit" ? 1.0 : ZOOM); return s;
+    };
+    const flat = (STAGE.pose === "lie" || STAGE.pose === "recline") ? 0.5 : 1;                 // 躺臥的接地影子要扁
+    let s;
+    if (!WHOLE) {
+    s = stage(progs.shadow, fx + dir * 0.03 * sc - 0.15 * sc, fy - 0.006 - 0.022 * sc * flat, 0.30 * sc, 0.044 * sc * flat, 1, 0); gl.uniform1f(s.uA, 0.42 * Math.min(1, 0.4 + M.rays * 0.6)); drawQuad();
+    s = stage(progs.shadow, fx + dir * 0.012 * sc - 0.07 * sc, fy - 0.008 - 0.009 * sc, 0.14 * sc, 0.018 * sc, 1, 0); gl.uniform1f(s.uA, 0.55); drawQuad();
+    }
+    let eyes = false;
+    if (CH.eyes) {
+      if (forceBlink) eyes = true;
+      else if (state.blink) { const tt = t % PERIOD; for (const b of blinkTimes) { if (tt >= b && tt < b + 0.13) { eyes = true; break; } } }
+    }
+    const mouth = CH.mouth && state.talk && Math.floor(t / 0.16) % 2 === 0;
+    const layers = [[tex.base, 1]]; if (eyes) layers.push([tex.eyes, 0]); if (mouth) layers.push([tex.mouth, 0]);
+    for (const [tx2, rim] of layers) {
+      s = stage(progs.stage, fx - cw / 2, fy - ch, cw, ch, breathe, sway); loopU(s);
+      bindTex(0, tx2); gl.uniform1i(s.uTex, 0); gl.uniform1f(s.uT, uT);
+      const useMotion = !!tex.motion;                  // 眼、口圖層要和底圖一起擺動，否則會錯位
+      gl.uniform1f(s.uHasMotion, useMotion ? 1 : 0); gl.uniform1f(s.uAmp, (CH && CH.motionAmp != null) ? CH.motionAmp : 1);
+      if (tex.motion) { bindTex(1, tex.motion); gl.uniform1i(s.uMotion, 1); bindTex(0, tx2); }
+      gl.uniform1f(s.uFlutter, state.windFx ? (0.35 + Math.min(ctx.ws, 3.5) * ctx.gust * 0.8) * (tex.motion ? 1 : POSEK) : 0);
+      gl.uniform1f(s.uRim, rim * M.rimAmt); gl.uniform1f(s.uSat, M.sat);
+      gl.uniform3f(s.uET, ctx.et[0], ctx.et[1], ctx.et[2]); gl.uniform3f(s.uRimCol, M.rimCol[0], M.rimCol[1], M.rimCol[2]);
+      gl.uniform2f(s.uTexel, 1 / CH.w, 1 / CH.h);
+      drawQuad();
+    }
+  }
+
+  mist(0.86, 1.02, 0.45);                                      // 5 腳邊霧＋近景粒子
+  drawParticles("near");
+
+  gl.disable(gl.BLEND);                                        // 6 後製
+  const { a, b } = targets;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, a.fb); gl.viewport(0, 0, a.w, a.h);
+  u = use(progs.bright); bindTex(0, targets.scene.tex); gl.uniform1i(u.uTex, 0); drawQuad();
+  for (let i = 0; i < 2; i++) {
+    const r = i === 0 ? 1 : 2.2;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, b.fb); u = use(progs.blur); bindTex(0, a.tex); gl.uniform1i(u.uTex, 0); gl.uniform2f(u.uDir, r / a.w, 0); drawQuad();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, a.fb); bindTex(0, b.tex); gl.uniform2f(u.uDir, 0, r / a.h); drawQuad();
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H2);
+  u = use(progs.post); loopU(u); bindTex(0, targets.scene.tex); bindTex(1, a.tex);
+  gl.uniform1i(u.uScene, 0); gl.uniform1i(u.uBloom, 1); gl.uniform1f(u.uT, uT);
+  gl.uniform1f(u.uBloomAmt, state.bloom * M.bloom); gl.uniform1f(u.uGrain, 0.03); gl.uniform2f(u.uRes, W, H2);
+  drawQuad();
+}
+function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+
+/* 即時錄影（WebM）。要精準無縫循環的輸出請用 render.py */
+let recorder = null;
+function toggleRecord() {
+  const btn = $("rec");
+  if (recorder) { recorder.stop(); return; }
+  if (!window.MediaRecorder) { btn.textContent = "此瀏覽器不支援錄影"; return; }
+  const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m));
+  const chunks = [];
+  recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: mime, videoBitsPerSecond: 12e6 });
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  recorder.onstop = () => { download(new Blob(chunks, { type: "video/webm" }), (CFG.name || "scene") + ".webm"); recorder = null; btn.textContent = "錄影 WebM"; };
+  recorder.start(); btn.textContent = "停止（12 秒後自動停）";
+  setTimeout(() => { if (recorder) recorder.stop(); }, 12000);
+}
+
+function frame(now) {
+  const t = FIXED_T !== null ? FIXED_T : now / 1000;
+  const dt = lastT === null ? 0.016 : Math.min(0.05, Math.max(0, t - lastT)); lastT = t;
+  const ctx = updateState(t, dt, FIXED_T !== null);
+  render(t, ctx);
+  if (wantShot) { wantShot = false; canvas.toBlob((b) => download(b, (CFG.name || "scene") + ".png")); }
+  fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { const f = $("fps"); if (f) f.textContent = Math.round(fpsN / fpsAcc) + " fps"; fpsAcc = 0; fpsN = 0; }
+  requestAnimationFrame(frame);
+}
+/* 給 render.py 用：指定時間點畫一格並回傳影像 */
+window.__renderAt = (t, type, q) => { const ctx = updateState(t, 0, true); render(t, ctx); return canvas.toDataURL(type || "image/png", q); };
+window.__setState = (o) => { Object.assign(state, o); if (o.preset) setPreset(o.preset); if (o.mood) state.mood = o.mood; if (o.wind != null) state.wind = o.wind; };
+
+(async () => {
+  const names = ["bg", "maps", "base", "eyes", "mouth", "motion"].filter((k) => ASSETS[k]);
+  const imgs = await Promise.all(names.map((k) => loadImage(ASSETS[k]))), im = {};
+  names.forEach((k, i) => { im[k] = imgs[i]; });
+  tex.bg = makeTexture(im.bg, false, true);
+  tex.maps = makeTexture(im.maps || defaultMaps(), false, false);
+  if (CH) { tex.base = makeTexture(im.base, true, true); if (CH.eyes) tex.eyes = makeTexture(im.eyes, true, true); if (CH.mouth) tex.mouth = makeTexture(im.mouth, true, true); if (CH.motion && im.motion) tex.motion = makeTexture(im.motion, false, false); }
+  resize();
+  window.__ready = true;
+  if (!MANUAL) requestAnimationFrame(frame);
+})().catch((e) => { console.error(e); $("err").textContent = "載入失敗：" + e.message; $("err").style.display = "flex"; });
+</script>
+</body>
+</html>

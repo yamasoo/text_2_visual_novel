@@ -70,6 +70,14 @@ class Config:
     forge_dir: str = ""
     # 舊版漫畫（vendor/t2c）開關：漫畫已移到 Manga Studio，預設關閉（2026-12-03）
     legacy_comic: bool = False
+    # 成人向（NSFW／R18）內容開關：預設關閉，確保一般向工作流與展示介面乾淨隔離
+    adult_mode: bool = False
+    # 分階段 AI 模型與溫度覆寫：stage -> {"executor": str, "temperature": float}
+    stage_llm: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # 本機推論引擎（llama.cpp / Basalt）路徑、埠號與每模型獨立啟動參數
+    local_runtime: dict[str, Any] = field(default_factory=dict)
+    # 視覺實驗室共用基礎畫風預設：{preset, custom_tags}
+    lab_style: dict[str, str] = field(default_factory=dict)
 
     # ------------------------------------------------------------ 查詢
 
@@ -158,6 +166,76 @@ def load_config(path: str | Path | None = None) -> Config:
 
 COMFY_KINDS = ("anima", "moss")
 COMFY_PROMPT_FORMATS = ("", "auto", "moss", "anima")   # ""＝沒寫＝auto
+LLM_STAGES = ("annotate", "art_draft", "avg_plan", "short_plan")
+
+
+def _parse_stage_llm(value: Any) -> dict[str, dict[str, Any]]:
+    """stage_llm.<stage>：{executor?, temperature?}，留空＝跟隨全域預設。"""
+    if value in (None, ""):
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError("stage_llm must be a mapping")
+    out: dict[str, dict[str, Any]] = {}
+    for stage, spec in value.items():
+        key = str(stage).strip()
+        if key not in LLM_STAGES:
+            raise ConfigError(f"stage_llm.{key} unknown stage; allowed: {', '.join(LLM_STAGES)}")
+        if spec in (None, ""):
+            continue
+        if not isinstance(spec, dict):
+            raise ConfigError(f"stage_llm.{key} must be a mapping")
+        entry: dict[str, Any] = {}
+        ex_val = str(spec.get("executor") or "").strip()
+        if ex_val:
+            entry["executor"] = ex_val
+        temp_raw = spec.get("temperature")
+        if temp_raw not in (None, ""):
+            if isinstance(temp_raw, bool):
+                raise ConfigError(f"stage_llm.{key}.temperature must be a number")
+            try:
+                temp = float(temp_raw)
+            except (TypeError, ValueError) as exc:
+                raise ConfigError(f"stage_llm.{key}.temperature must be a number") from exc
+            if not 0.0 <= temp <= 2.0:
+                raise ConfigError(f"stage_llm.{key}.temperature must be between 0.0 and 2.0")
+            entry["temperature"] = round(temp, 3)
+        if entry:
+            out[key] = entry
+    return out
+
+
+def _parse_local_runtime(value: Any) -> dict[str, Any]:
+    """local_runtime：{llama_bin?, basalt_bin?, port?, model_args?: {model_key: args_str}}。"""
+    if value in (None, ""):
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError("local_runtime must be a mapping")
+    out: dict[str, Any] = {}
+    for k in ("llama_bin", "basalt_bin"):
+        v = str(value.get(k) or "").strip()
+        if v:
+            out[k] = v
+    if value.get("port") not in (None, ""):
+        try:
+            port = int(value["port"])
+        except (TypeError, ValueError) as exc:
+            raise ConfigError("local_runtime.port must be an integer") from exc
+        if not 1024 <= port <= 65535:
+            raise ConfigError("local_runtime.port must be between 1024 and 65535")
+        out["port"] = port
+    raw_args = value.get("model_args")
+    if raw_args not in (None, ""):
+        if not isinstance(raw_args, dict):
+            raise ConfigError("local_runtime.model_args must be a mapping")
+        cleaned: dict[str, str] = {}
+        for mk, mv in raw_args.items():
+            key = str(mk).strip()
+            val = str(mv or "").strip()
+            if key and val:
+                cleaned[key] = val
+        if cleaned:
+            out["model_args"] = cleaned
+    return out
 
 
 def _parse_comfy_loras(value: Any, profile_key: str) -> list[dict[str, Any]]:
@@ -310,6 +388,16 @@ def parse_config(raw: Any, base_dir: str | Path | None = None) -> Config:
     legacy_comic = features.get("legacy_comic", False)
     if not isinstance(legacy_comic, bool):
         raise ConfigError("features.legacy_comic must be true or false")
+    adult_mode = features.get("adult_mode", False)
+    if not isinstance(adult_mode, bool):
+        raise ConfigError("features.adult_mode must be true or false")
+
+    stage_llm = _parse_stage_llm(raw.get("stage_llm"))
+    local_runtime = _parse_local_runtime(raw.get("local_runtime"))
+    raw_ls = raw.get("lab_style") or {}
+    if not isinstance(raw_ls, dict):
+        raise ConfigError("lab_style must be a mapping")
+    lab_style = {k: str(raw_ls.get(k) or "").strip() for k in ("preset", "custom_tags") if str(raw_ls.get(k) or "").strip()}
 
     config = Config(
         project_root=project_root,
@@ -333,6 +421,10 @@ def parse_config(raw: Any, base_dir: str | Path | None = None) -> Config:
         tag_zh_csv=str(tagcomplete.get("tag_zh_csv") or "").strip(),
         forge_dir=str(tagcomplete.get("forge_dir") or "").strip(),
         legacy_comic=legacy_comic,
+        adult_mode=adult_mode,
+        stage_llm=stage_llm,
+        local_runtime=local_runtime,
+        lab_style=lab_style,
     )
     _check_overlap(config)
     return config

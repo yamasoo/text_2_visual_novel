@@ -17,7 +17,7 @@ from PIL import Image
 from . import art_prompts, asset_manifest, character_assets, sprite_consistency
 from .asset_manifest import build_manifest, collect_needs
 from .errors import JobStopped, T2vnError
-from .sprite_cutout import cutout
+from .sprite_cutout import cutout, has_transparency
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = {
@@ -38,6 +38,9 @@ CANDIDATES_DIR = "_candidates"
 DEFAULT_CANDIDATES = 4
 GEN_KINDS = ("bg", "sprite", "headshot")
 BG_SIZE = (1920, 1080)
+# 透明背景立繪用的檔案（localai0301/Anima-RGBA）；放在 ComfyUI 的哪個子資料夾都可以
+RGBA_VAE = "anima_rgba_vae.safetensors"
+RGBA_LORA = "anima_rgba_lora.safetensors"
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,62}$")
 
 
@@ -104,6 +107,26 @@ class VendorBackend:
         finally:
             self.comfy.submit = original_submit
         return images
+
+    def upload(self, data: bytes, filename: str) -> str:
+        """把一張圖放進 ComfyUI 的 input/t2vn_lab/，回傳 LoadImage 用的名稱（視覺實驗室用）。"""
+        import urllib.request
+        import uuid
+
+        boundary = uuid.uuid4().hex
+        head = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                       for k, v in (("subfolder", "t2vn_lab"), ("overwrite", "true")))
+        head += (f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{filename}"\r\n'
+                 "Content-Type: image/png\r\n\r\n")
+        body = head.encode("utf-8") + data + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        request = urllib.request.Request(self.base_url.rstrip("/") + "/upload/image", data=body,
+                                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=60) as reply:
+                info = json.loads(reply.read().decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ArtGenError(f"上傳圖片到 ComfyUI 失敗：{exc}") from exc
+        return f"{info['subfolder']}/{info['name']}" if info.get("subfolder") else info["name"]
 
     def _submit(self, base: str, wf: dict[str, Any]) -> str:
         """同 ``comfy.submit``，但 ``extra_pnginfo.workflow`` 多帶一個空的 ``widget_idx_map``。"""
@@ -304,6 +327,25 @@ def resolve_profile(backend: ComfyBackend, art: dict[str, Any], config: Any = No
     return profile
 
 
+def rgba_profile(backend: ComfyBackend, profile: dict[str, Any]) -> dict[str, Any]:
+    """透明背景立繪用的出圖設定：換 RGBA VAE，LoRA 串加上 RGBA LoRA（強度 1）。不改傳入的 profile。"""
+    if profile["kind"] != "anima":
+        raise ArtGenError("透明背景立繪只支援 Anima；目前的出圖 profile 是 %s。請換 profile，或在素材頁關掉「透明背景立繪」。"
+                          % KIND_LABELS.get(profile["kind"], profile["kind"]))
+    lists = backend.models()
+    found: dict[str, str] = {}
+    for key, wanted in (("vae", RGBA_VAE), ("lora", RGBA_LORA)):
+        hit = next((f for f in lists.get(key) or [] if re.split(r"[\\/]", f)[-1].lower() == wanted), "")
+        if not hit:
+            raise ArtGenError("透明背景立繪需要 %s，ComfyUI 的%s清單裡沒有。放好檔案後重新整理 ComfyUI，"
+                              "或在素材頁關掉「透明背景立繪」。" % (wanted, "VAE " if key == "vae" else " LoRA "))
+        found[key] = hit
+    loras = [x for x in profile.get("loras") or []
+             if re.split(r"[\\/]", str(x.get("name") or ""))[-1].lower() != RGBA_LORA]
+    loras.append({"name": found["lora"], "on": True, "strength": 1.0, "trigger": ""})
+    return {**profile, "vae": found["vae"], "loras": loras}
+
+
 def _kind_mismatch(kind: str, models: dict[str, str]) -> str:
     """kind 與模型檔名互相矛盾時給一句人話（例：profile 名叫 moss，kind 卻是 anima）。
 
@@ -435,6 +477,10 @@ def generate(config: Any, work: Path, backend: ComfyBackend, *, candidates: int 
         return report
     profile = resolve_profile(backend, art, config)
     model_name = profile["unet"]
+    # 只有立繪走透明背景；背景與頭像照原本的設定。缺檔案在出任何圖之前就講清楚。
+    sprite_profile = profile
+    if art_prompts.transparent_sprite(art) and any(a["kind"] == "sprite" for a in todo):
+        sprite_profile = rgba_profile(backend, profile)
     backgrounds = art_prompts.bg_index(load_scene_docs(work))
     backgrounds.setdefault(asset_manifest.TITLE_BG_ID, (asset_manifest.TITLE_LOCATION_ID, asset_manifest.TITLE_TIME_OF_DAY))
     for index, asset in enumerate(todo, 1):
@@ -467,7 +513,7 @@ def generate(config: Any, work: Path, backend: ComfyBackend, *, candidates: int 
                     stopped = True
                     break
                 emit({"event": "image", "asset_id": asset_id, "index": index, "total": len(todo), "n": have + made + 1, "of": have + wanted})
-                job = backend.prepare(profile, prompt["positive"], prompt["negative"], seed, prompt["width"], prompt["height"])
+                job = backend.prepare(sprite_profile if asset["kind"] == "sprite" else profile, prompt["positive"], prompt["negative"], seed, prompt["width"], prompt["height"])
                 images = backend.run(job, should_stop)
                 if not images:
                     raise ImageFailure("ComfyUI returned no image")
@@ -559,7 +605,9 @@ def select_candidate(config: Any, work: Path, asset_id: str, name: str, toleranc
         raise ArtGenError(f"candidate {name} of {asset_id} does not exist")
     meta = _read_json(source.with_suffix(".json"), {})
     with Image.open(source) as opened:
-        image = opened.convert("RGB")
+        # 透明背景的立繪要保留 alpha；其他一律轉 RGB
+        keep_alpha = asset["kind"] == "sprite" and has_transparency(opened)
+        image = opened.convert("RGBA" if keep_alpha else "RGB")
     if asset["kind"] == "bg":
         result = _crop_16_9(image).resize(BG_SIZE, Image.LANCZOS)
     elif asset["kind"] == "headshot":

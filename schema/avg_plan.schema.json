@@ -1,0 +1,764 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "avg_plan.schema.json",
+  "title": "AVG plan (works/<book_id or _lab>/avg/<id>/avg.json → plan)",
+  "description": "Experimental. 圖文差分 AVG 的計畫，見 docs/40_圖文差分AVG.md。程式端的收斂在 t2vn/avg_lab.py validate_plan，不認得的值會被丟掉而不是報錯。",
+  "type": "object",
+  "required": [
+    "mood",
+    "particle",
+    "aspect",
+    "diffs",
+    "script"
+  ],
+  "properties": {
+    "source": {
+      "enum": [
+        "llm",
+        "rules",
+        "edited"
+      ]
+    },
+    "genre": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "mood": {
+      "enum": [
+        "neutral",
+        "day",
+        "dusk",
+        "night",
+        "indoor_day",
+        "indoor_night",
+        "candle",
+        "dreamy",
+        "battle_day",
+        "battle_dusk",
+        "battle_night",
+        "hangar",
+        "explosion",
+        "rain_night",
+        null
+      ]
+    },
+    "particle": {
+      "enum": [
+        "none",
+        "dust",
+        "sakura",
+        "steam",
+        "bokeh",
+        "hearts",
+        "sparks",
+        "embers",
+        "rain",
+        "smoke",
+        "debris",
+        "snow",
+        null
+      ]
+    },
+    "image_prompt": {
+      "type": "string",
+      "maxLength": 1500
+    },
+    "aspect": {
+      "enum": [
+        "portrait",
+        "landscape"
+      ]
+    },
+    "with_diffs": {
+      "type": "boolean",
+      "description": "false＝使用者選擇不要差分（diffs 為空，步驟不帶 set）；手動加了差分即視為 true"
+    },
+    "boxes_confirmed": {
+      "type": "boolean",
+      "description": "使用者確認過框位置才能生成差分"
+    },
+    "diffs": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "group",
+          "label",
+          "box",
+          "prompt",
+          "strength",
+          "rating"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "group": {
+            "enum": [
+              "expression",
+              "stage",
+              "state"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "box": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "[x0,y0,x1,y1]，0~1"
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "strength": {
+            "type": "number",
+            "minimum": 0.3,
+            "maximum": 0.6
+          },
+          "rating": {
+            "enum": [
+              "all",
+              "r18"
+            ]
+          }
+        },
+        "description": "框面積上限：整體 30%；依 group：expression 8%、stage 15%、state 6%"
+      }
+    },
+    "spots": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "box"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "label": {
+            "type": "string"
+          },
+          "box": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "[x0,y0,x1,y1]，0~1"
+          },
+          "color": {}
+        }
+      },
+      "description": "光效區域 ✦，給 glow／flare／tint／aura／snuff／frost／burn 指到"
+    },
+    "anchors": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "tip",
+          "muzzle",
+          "hit"
+        ]
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "closeups": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "view",
+          "emotion",
+          "mood",
+          "size"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "label": {
+            "type": "string"
+          },
+          "view": {
+            "enum": [
+              "front",
+              "side",
+              "down",
+              "up"
+            ]
+          },
+          "emotion": {
+            "enum": [
+              "calm",
+              "smile",
+              "smug",
+              "angry",
+              "cold",
+              "sad",
+              "surprised",
+              "embarrassed",
+              "tired",
+              "serious",
+              "shy_blush",
+              "endure",
+              "dazed",
+              "rolling_eyes",
+              "tongue_out",
+              "afterglow"
+            ]
+          },
+          "extra": {
+            "type": "string"
+          },
+          "mood": {
+            "enum": [
+              "calm",
+              "tense",
+              "inner",
+              "glare",
+              "shock"
+            ]
+          },
+          "size": {
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
+          "side": {
+            "enum": [
+              "auto",
+              "left",
+              "right"
+            ]
+          },
+          "style": {
+            "enum": [
+              "corner",
+              "slant",
+              "round",
+              "band",
+              "full"
+            ]
+          },
+          "pos": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      }
+    },
+    "script": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": [
+          "speaker",
+          "text",
+          "camera"
+        ],
+        "properties": {
+          "speaker": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "camera": {
+            "enum": [
+              "full",
+              "upper",
+              "lower",
+              "left",
+              "right"
+            ]
+          },
+          "talk": {
+            "type": "boolean"
+          },
+          "mood": {
+            "enum": [
+              "neutral",
+              "day",
+              "dusk",
+              "night",
+              "indoor_day",
+              "indoor_night",
+              "candle",
+              "dreamy",
+              "battle_day",
+              "battle_dusk",
+              "battle_night",
+              "hangar",
+              "explosion",
+              "rain_night"
+            ]
+          },
+          "particle": {
+            "enum": [
+              "none",
+              "dust",
+              "sakura",
+              "steam",
+              "bokeh",
+              "hearts",
+              "sparks",
+              "embers",
+              "rain",
+              "smoke",
+              "debris",
+              "snow"
+            ]
+          },
+          "fx": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "slash",
+                      "muzzle",
+                      "impact",
+                      "explosion",
+                      "speedlines",
+                      "lockon",
+                      "beam",
+                      "glow",
+                      "flare",
+                      "tint",
+                      "wave",
+                      "delayed_cut",
+                      "multislash",
+                      "pierce",
+                      "impactframe",
+                      "hitstop",
+                      "zoompunch",
+                      "shockwave",
+                      "crack",
+                      "chain",
+                      "motionblur",
+                      "radialblur",
+                      "chroma",
+                      "vignette",
+                      "letterbox",
+                      "focus",
+                      "mono",
+                      "tilt",
+                      "tracer",
+                      "shield",
+                      "lightning",
+                      "flame",
+                      "onomato",
+                      "banner",
+                      "aura",
+                      "snuff",
+                      "frost",
+                      "burn"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "slash",
+                          "muzzle",
+                          "impact",
+                          "explosion",
+                          "speedlines",
+                          "lockon",
+                          "beam",
+                          "glow",
+                          "flare",
+                          "tint",
+                          "wave",
+                          "delayed_cut",
+                          "multislash",
+                          "pierce",
+                          "impactframe",
+                          "hitstop",
+                          "zoompunch",
+                          "shockwave",
+                          "crack",
+                          "chain",
+                          "motionblur",
+                          "radialblur",
+                          "chroma",
+                          "vignette",
+                          "letterbox",
+                          "focus",
+                          "mono",
+                          "tilt",
+                          "tracer",
+                          "shield",
+                          "lightning",
+                          "flame",
+                          "onomato",
+                          "banner",
+                          "aura",
+                          "snuff",
+                          "frost",
+                          "burn"
+                        ]
+                      },
+                      "spot": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "anchor": {
+                        "enum": [
+                          "tip",
+                          "muzzle",
+                          "hit"
+                        ]
+                      },
+                      "to": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "angle": {
+                        "type": "number"
+                      },
+                      "dir": {
+                        "enum": [
+                          "left",
+                          "right",
+                          "up",
+                          "down"
+                        ]
+                      },
+                      "color": {
+                        "enum": [
+                          "white",
+                          "red",
+                          "blue",
+                          "cyan",
+                          "gold",
+                          "green",
+                          "purple",
+                          "orange"
+                        ]
+                      },
+                      "text": {
+                        "type": "string",
+                        "maxLength": 10
+                      },
+                      "n": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 6
+                      },
+                      "dur": {
+                        "type": "number",
+                        "minimum": 0.15,
+                        "maximum": 5
+                      },
+                      "power": {
+                        "type": "number",
+                        "minimum": 0.3,
+                        "maximum": 2
+                      },
+                      "delay": {
+                        "type": "number",
+                        "minimum": 0.1,
+                        "maximum": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "slash",
+                        "muzzle",
+                        "impact",
+                        "explosion",
+                        "speedlines",
+                        "lockon",
+                        "beam",
+                        "glow",
+                        "flare",
+                        "tint",
+                        "wave",
+                        "delayed_cut",
+                        "multislash",
+                        "pierce",
+                        "impactframe",
+                        "hitstop",
+                        "zoompunch",
+                        "shockwave",
+                        "crack",
+                        "chain",
+                        "motionblur",
+                        "radialblur",
+                        "chroma",
+                        "vignette",
+                        "letterbox",
+                        "focus",
+                        "mono",
+                        "tilt",
+                        "tracer",
+                        "shield",
+                        "lightning",
+                        "flame",
+                        "onomato",
+                        "banner",
+                        "aura",
+                        "snuff",
+                        "frost",
+                        "burn"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "type": {
+                          "enum": [
+                            "slash",
+                            "muzzle",
+                            "impact",
+                            "explosion",
+                            "speedlines",
+                            "lockon",
+                            "beam",
+                            "glow",
+                            "flare",
+                            "tint",
+                            "wave",
+                            "delayed_cut",
+                            "multislash",
+                            "pierce",
+                            "impactframe",
+                            "hitstop",
+                            "zoompunch",
+                            "shockwave",
+                            "crack",
+                            "chain",
+                            "motionblur",
+                            "radialblur",
+                            "chroma",
+                            "vignette",
+                            "letterbox",
+                            "focus",
+                            "mono",
+                            "tilt",
+                            "tracer",
+                            "shield",
+                            "lightning",
+                            "flame",
+                            "onomato",
+                            "banner",
+                            "aura",
+                            "snuff",
+                            "frost",
+                            "burn"
+                          ]
+                        },
+                        "spot": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]*$"
+                        },
+                        "anchor": {
+                          "enum": [
+                            "tip",
+                            "muzzle",
+                            "hit"
+                          ]
+                        },
+                        "to": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]*$"
+                        },
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "angle": {
+                          "type": "number"
+                        },
+                        "dir": {
+                          "enum": [
+                            "left",
+                            "right",
+                            "up",
+                            "down"
+                          ]
+                        },
+                        "color": {
+                          "enum": [
+                            "white",
+                            "red",
+                            "blue",
+                            "cyan",
+                            "gold",
+                            "green",
+                            "purple",
+                            "orange"
+                          ]
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 10
+                        },
+                        "n": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 6
+                        },
+                        "dur": {
+                          "type": "number",
+                          "minimum": 0.15,
+                          "maximum": 5
+                        },
+                        "power": {
+                          "type": "number",
+                          "minimum": 0.3,
+                          "maximum": 2
+                        },
+                        "delay": {
+                          "type": "number",
+                          "minimum": 0.1,
+                          "maximum": 2
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "move": {},
+          "moves": {
+            "type": "object"
+          },
+          "pose": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "poses": {
+            "type": "object"
+          },
+          "closeup": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "sfx": {
+            "anyOf": [
+              {
+                "enum": [
+                  "slash",
+                  "clang",
+                  "gun",
+                  "hit",
+                  "boom",
+                  "beam",
+                  "whoosh",
+                  "step"
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "slash",
+                    "clang",
+                    "gun",
+                    "hit",
+                    "boom",
+                    "beam",
+                    "whoosh",
+                    "step"
+                  ]
+                }
+              }
+            ]
+          },
+          "set": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

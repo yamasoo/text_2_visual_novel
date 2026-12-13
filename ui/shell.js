@@ -83,6 +83,16 @@
         ...comicNav(base, legacy)
       );
     }
+    // 視覺實驗室：不屬於任何作品，書架與系統之間永遠看得到。立繪（眼口）要用作品裡的立繪，所以連到最近開的那一本。
+    if (bookId) FE.store.set("lab_book", bookId);
+    const labBook = bookId || FE.store.get("lab_book", "");
+    items.push(
+      { group: "視覺實驗室" },
+      { label: labBook ? "立繪 · 眼口" : "立繪 · 眼口（先開一本作品）", href: labBook ? `#/book/${labBook}/lab` : "#/", page: "book/:id/lab" },
+      { label: "單圖動態場景", href: "#/lab/single", page: "lab/single" },
+      { label: "圖文差分 AVG", href: "#/lab/avg", page: ["lab/avg", "book/:id/avg"] },
+      { label: "短篇小說匯入", href: "#/lab/short", page: "lab/short" },
+    );
     items.push({ group: "系統" });
     if (bookId) {
       items.push({ label: "任務紀錄", href: `#/book/${bookId}/jobs`, page: "book/:id/jobs" });
@@ -172,8 +182,60 @@
   }, "Manga Studio ↗");
   if (window.T2Themes) T2Themes.init();
   const themeBtn = window.T2Themes ? T2Themes.button("chip") : "";
+
+  /* ---- 頂列本機模型／GPU VRAM／ComfyUI 狀態（比照 NS/MS） ---- */
+  const rtPill = h("button", {
+    type: "button", class: "chip", title: "本機推論模型與 GPU VRAM 狀態（點擊前往設定）",
+    onclick: () => { FE.store.set("settings_tab", "ai"); FE.go("#/settings"); },
+  }, "○ 本機引擎");
+  const comfyPill = h("button", {
+    type: "button", class: "chip", hidden: true, title: "ComfyUI 連線狀態（點擊前往 ComfyUI 設定）",
+    onclick: () => { FE.store.set("settings_tab", "comfy"); FE.go("#/settings"); },
+  }, "● ComfyUI");
+  const freeVramBtn = h("button", {
+    type: "button", class: "chip", hidden: true, title: "優先停止本機 LLM（llama / Basalt）釋放顯存，並同步清 ComfyUI 快取",
+    onclick: async () => {
+      try {
+        const r = await FE.api("/api/runtime/vram/release", { method: "POST", body: {} });
+        FE.toast(r.message || "已釋放 VRAM", r.ok ? "ok" : "warn");
+        setTimeout(() => refreshRuntime(true), 800);
+      } catch (e) { FE.fail(e); }
+    },
+  }, "釋放 VRAM");
+
+  async function refreshRuntime(force = false) {
+    try {
+      const st = await FE.api(`/api/runtime/status${force ? "?force=true" : ""}`);
+      const ll = st.llama || {};
+      const g0 = ((st.gpu && st.gpu.gpus) || [])[0] || null;
+      const vramTxt = g0 ? ` · ${g0.vram_used_gb}/${g0.vram_total_gb}G` : "";
+      if (ll.ready) {
+        const name = String(ll.loaded_model || "已連線").replace(/\.(gguf|basalt)$/i, "");
+        const shortName = name.length > 20 ? name.slice(0, 20) + "…" : name;
+        rtPill.textContent = `● ${shortName}${vramTxt}`;
+        rtPill.className = "chip chip-ok";
+        rtPill.title = `本機 LLM 執行中：${ll.loaded_model || ""}（${ll.base_url || ""}）${g0 ? ` · ${g0.name} ${g0.util_pct}%` : ""}`;
+      } else {
+        rtPill.textContent = g0 ? `○ 本機待機${vramTxt}` : "○ 本機引擎";
+        rtPill.className = "chip";
+        rtPill.title = g0 ? `${g0.name} · VRAM ${g0.vram_used_gb}/${g0.vram_total_gb}G（點擊前往 AI 設定）` : "點擊前往 AI 設定";
+      }
+      const cf = st.comfyui || {};
+      comfyPill.hidden = !cf.ready;
+      freeVramBtn.hidden = !(ll.ready || cf.ready);
+      if (cf.ready) {
+        comfyPill.className = "chip chip-info";
+        comfyPill.textContent = cf.vram_total_gb ? `● ComfyUI` : "● ComfyUI";
+        comfyPill.title = `ComfyUI 執行中（${cf.base_url}）`;
+      }
+    } catch (_) {}
+  }
+  window.T2VNRuntime = { refresh: refreshRuntime };
+  refreshRuntime();
+  setInterval(() => { if (!document.hidden) refreshRuntime(); }, 15000);
+
   const chip = h("a", { class: "chip", href: "#/settings", "data-llm-chip": "", title: "AI 設定" }, "AI");
-  const topSlot = h("div", { class: "row", style: "gap:6px;align-items:center" }, themeBtn, suiteLink, nsLink, msLink, chip);
+  const topSlot = h("div", { class: "row", style: "gap:6px;align-items:center" }, rtPill, comfyPill, freeVramBtn, themeBtn, suiteLink, nsLink, msLink, chip);
 
   settingsReady.then((st) => {
     const suite = (st && st.suite) || {};

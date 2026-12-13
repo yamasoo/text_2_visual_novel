@@ -58,6 +58,8 @@ SPRITE_NEGATIVE = (
     "multiple views, cropped, cut off, text, scenery, complex background, "
     "sitting, crouching, kneeling, leaning, lying, squatting, chair, stool"
 )
+# 透明背景立繪（comfy.transparent_sprite）：模型常把腳下影子畫成實心，用負向詞壓掉
+TRANSPARENT_NEGATIVE = "shadow, drop shadow, cast shadow"
 HEADSHOT_NEGATIVE = "multiple views, text, scenery, complex background, full body"
 
 SPLIT_PATTERN = re.compile(r"[,\n]")
@@ -216,6 +218,12 @@ def bg_prompt(
     }
 
 
+def transparent_sprite(art: dict[str, Any] | None) -> bool:
+    """這本書的立繪是否要直接生成透明背景（``comfy.transparent_sprite``，預設否）。"""
+    comfy = (art or {}).get("comfy")
+    return bool(isinstance(comfy, dict) and comfy.get("transparent_sprite") is True)
+
+
 def sprite_prompt(
     char_id: str, expr: str, art: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -225,6 +233,9 @@ def sprite_prompt(
     提醒）、表情 tags、``standing``、``full body``、``looking at viewer``、
     ``simple background``、``green background``、``art["extra"]``、
     ``art["sprite"]["extra"]``；接著換行放角色描述句。不認得的表情 → ``ValueError``。
+
+    ``art["comfy"]["transparent_sprite"]`` 為真時：兩個背景標籤換成 ``transparent background``，
+    負向詞多 :data:`TRANSPARENT_NEGATIVE`。
     """
     if expr not in EXPR_TAGS:
         raise ValueError(
@@ -256,14 +267,14 @@ def sprite_prompt(
         parts.append(character_tags)
     custom_expr = (entry.get("expression_prompts") or {}).get(expr) if isinstance(entry, dict) else None
     expr_text = custom_expr.strip() if isinstance(custom_expr, str) and custom_expr.strip() else EXPR_TAGS[expr]
+    transparent = transparent_sprite(merged)
     parts.extend(
         [
             expr_text,
             "standing",
             "full body",
             "looking at viewer",
-            "simple background",
-            "green background",
+            *(["transparent background"] if transparent else ["simple background", "green background"]),
             merged.get("extra"),
             sprite_section.get("extra"),
         ]
@@ -278,7 +289,8 @@ def sprite_prompt(
     return {
         "positive": positive,
         "negative": normalize_tags(
-            _join_tags(merged.get("negative"), SPRITE_NEGATIVE)
+            _join_tags(merged.get("negative"), SPRITE_NEGATIVE,
+                       TRANSPARENT_NEGATIVE if transparent else "")
         ),
         "width": sprite_section.get("width"),
         "height": sprite_section.get("height"),

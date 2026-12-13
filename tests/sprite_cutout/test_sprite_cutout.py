@@ -199,3 +199,70 @@ def test_muted_teal_background_removes_enclosed_gap_but_keeps_similar_shadow():
     shadow = out.getpixel((w // 2, top + (bottom - top) * (170 - 20) // 210))
     assert mid_hole[3] < 50
     assert shadow[3] > 200
+
+
+def make_rgba(haze=40):
+    image = Image.new("RGBA", (400, 800), (218, 211, 200, haze))      # 淡霧背景
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([100, 200, 299, 799], fill=(0, 200, 0, 255))       # 綠衣服：不可以被當綠幕去掉
+    draw.rectangle([180, 400, 219, 439], fill=(10, 10, 10, 160))      # 柔邊／半透明
+    return image
+
+
+def test_transparent_input_keeps_subject_and_clears_haze():
+    out, report = cutout(make_rgba())
+    assert report["mode"] == "alpha" and report["subject_box"] == (100, 200, 300, 800)
+    assert out.size == CANVAS and out.getpixel((3, 3))[3] == 0
+    assert out.getpixel((CANVAS[0] // 2, CANVAS[1] - 3)) == (0, 200, 0, 255)
+
+
+def test_transparent_input_keeps_partial_alpha_once():
+    out, _ = cutout(make_rgba(), margin=0, canvas=(200, 600))          # 裁切後 200×600，不縮放
+    assert out.getpixel((100, 220))[3] == 128                          # (160-96)*255/128，沒有被乘第二次
+
+
+def test_opaque_rgba_still_uses_color_removal():
+    _, report = cutout(make().convert("RGBA"))
+    assert report["mode"] == "edge"
+    with pytest.raises(ValueError):
+        cutout(make(), mode="alpha")
+
+
+GREY = (172, 180, 196, 255)
+BOTTOM = CANVAS[1] - 3
+
+
+def figure(draw_ground):
+    image = Image.new("RGBA", (400, 800), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw_ground(draw)
+    draw.rectangle([150, 100, 249, 760], fill=(200, 30, 30, 255), outline=(20, 20, 20, 255), width=3)
+    return image
+
+
+def test_flat_ground_shadow_is_removed():
+    out, report = cutout(figure(lambda d: d.ellipse([60, 720, 340, 765], fill=GREY)))
+    assert report["shadow_pixels"] > 5000 and report["subject_box"] == (150, 100, 250, 761)
+    assert out.getpixel((CANVAS[0] // 2, BOTTOM))[3] == 255
+
+
+def test_outlined_hem_is_not_treated_as_shadow():
+    hem = lambda d: d.rectangle([80, 715, 319, 760], fill=GREY, outline=(20, 20, 20, 255), width=3)
+    _, report = cutout(figure(hem))
+    assert report["shadow_pixels"] == 0 and report["subject_box"] == (80, 100, 320, 761)
+
+
+def test_figure_without_shadow_is_untouched():
+    _, report = cutout(figure(lambda d: None))
+    assert report["shadow_pixels"] == 0
+
+
+def test_gradient_shadow_and_corner_haze_are_removed():
+    def ground(draw):
+        for y in range(720, 766):
+            shade = 200 - (y - 720)
+            draw.line([(60, y), (339, y)], fill=(shade, shade + 4, shade + 12, 255))
+        draw.rectangle([370, 770, 399, 799], fill=(255, 255, 255, 180))
+
+    _, report = cutout(figure(ground))
+    assert report["subject_box"] == (150, 100, 250, 761)

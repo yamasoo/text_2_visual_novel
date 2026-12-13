@@ -83,10 +83,43 @@ async function refreshChip() {
     const state = await FE.api("/api/state");
     chip.className = chipClass(state.llm.key_ok ? "ok" : "bad");
     chip.textContent = state.llm.key_ok
-      ? `AI：${state.default_executor || state.llm.provider} / ${state.llm.model || "（未選模型）"}`
-      : "AI：沒有金鑰";
-    chip.title = state.llm.key_ok ? "" : state.llm.message;
+      ? `✔ AI：${state.default_executor || state.llm.provider} / ${state.llm.model || "（未選模型）"}`
+      : "✖ AI：沒有金鑰";
+    chip.title = state.llm.key_ok ? "金鑰已設定。點一下測試連線（會送一個最小的請求）" : state.llm.message;
+    chip.dataset.keyOk = state.llm.key_ok ? "1" : "";
+    if (!chip.dataset.bound) {   // 這個圓角標籤只看「有沒有金鑰」；點一下才真的連線測試，避免每次開頁都花 token
+      chip.dataset.bound = "1";
+      chip.addEventListener("click", async (event) => {
+        if (!chip.dataset.keyOk) return;          // 沒金鑰：照原本連到設定頁
+        event.preventDefault();
+        const before = chip.textContent;
+        chip.textContent = "… 測試連線中";
+        try {
+          const r = await FE.api("/api/settings/test", { method: "POST", body: {} });
+          chip.className = chipClass(r.ok ? "ok" : "bad");
+          chip.textContent = r.ok ? before.replace(/^[✔✖] /, "✔ ") + "（連線正常）" : "✖ AI 連線失敗";
+          toast(r.message || (r.ok ? "連線正常" : "連線失敗"), r.ok ? "" : "bad");
+        } catch (error) {
+          chip.className = chipClass("bad");
+          chip.textContent = "✖ AI 連線失敗";
+          toast(String(error && error.message || error), "bad");
+        }
+      });
+    }
   } catch (_) {
     chip.textContent = "";
   }
 }
+
+/* 全站通用：可摺疊功能色卡片（tone: main / ai / gen / out / adult / sys） */
+function foldCard(title, opts, ...kids) {
+  const o = opts || {};
+  const tone = o.tone ? `tone-${o.tone}` : "tone-main";
+  return h("details", { class: `card fold ${tone}`, open: o.open !== false ? "" : null },
+    h("summary", {},
+      h("span", {}, title),
+      o.badge ? badge(o.badge, o.badgeKind || "") : "",
+      o.hint ? h("span", { class: "small muted", style: "font-weight:400" }, o.hint) : ""),
+    h("div", { class: "fold-body stack" }, ...kids));
+}
+window.foldCard = foldCard;

@@ -78,6 +78,12 @@ FE.PAGES["book/:id/assets"] = async (ctx) => {
     async function pick(asset, name) {
       try { await api(`${base}/select`, { body: { asset_id: asset.asset_id, name } }); toast(`${asset.asset_id} 已挑選並處理`); show(); } catch (error) { fail(error); }
     }
+    async function sendToLab(asset) {
+      try {
+        await api(`/api/books/${bookId}/lab/send`, { body: { asset_id: asset.asset_id } });
+        location.hash = `#/book/${bookId}/lab/${asset.asset_id}`;
+      } catch (error) { fail(error); }
+    }
     async function setStatus(asset, status) {
       let license = asset.license || "";
       if (status === "final") {
@@ -168,6 +174,7 @@ FE.PAGES["book/:id/assets"] = async (ctx) => {
         h("div", { class: "row" }, h("strong", {}, Object.values(asset.names || {})[0] || asset.asset_id), h("code", { class: "small" }, asset.asset_id), badge(KIND[asset.kind] || asset.kind), badge(label, kind),
           h("span", { class: "muted small" }, asset.kind !== "bg" && !(asset.used_in || []).length ? "角色固定項目" : `${(asset.used_in || []).length} 個場景用到`), h("span", { class: "grow" }),
           h("button", { class: "sm", onclick: () => startJob({ only: [asset.asset_id], regenerate: asset.candidates.length > 0 }) }, asset.candidates.length ? "再出一批" : "出圖"),
+          done && (asset.kind === "sprite" || asset.kind === "headshot") ? h("button", { class: "ghost sm", onclick: () => sendToLab(asset) }, "送到視覺實驗室") : "",
           asset.status === "processed" ? h("button", { class: "ghost sm", onclick: () => setStatus(asset, "final") }, "標為定稿") : "",
           asset.status === "final" ? h("button", { class: "ghost sm", onclick: () => setStatus(asset, "processed") }, "取消定稿") : ""),
         done ? h("div", { style: "margin:8px 0;max-width:" + (asset.kind === "bg" ? "480px" : "200px") }, h("img", { src: imgUrl(asset.file) + `&t=${Date.now()}`, style: "width:100%;border-radius:6px;background:repeating-conic-gradient(#ccc 0 25%,#eee 0 50%) 50%/16px 16px" })) : "",
@@ -411,13 +418,19 @@ FE.PAGES["book/:id/assets"] = async (ctx) => {
       field("negative", "負面提示詞", "預設已含 worst quality, watermark 等", false, true),
       field("candidates", "每項出幾張候選圖", "1–16，預設 4"),
     ];
+    const transparentBox = h("input", { type: "checkbox", id: "art_transparent_sprite", checked: !!s.transparent_sprite });
+    const transparentRow = h("div", { style: "margin-bottom:10px" },
+      h("label", {}, transparentBox, " ", h("strong", {}, "透明背景立繪")),
+      h("div", { class: "muted small" }, "只限 Anima。直接生成透明背景，不用綠幕去背；ComfyUI 要有 anima_rgba_vae 與 anima_rgba_lora。已經出過的立繪要按「再出一批」才會換。"));
     return h("div", { class: "card" },
       h("p", { class: "small muted" }, "這一頁只有「這本書」的畫風；模型、profile 與 ComfyUI 位址是全域設定（漫畫與 VN 共用）。已經出過的圖不受影響，重新出圖才會套用。"),
       profileRow,
       ...fields.map((f) => f.row),
+      transparentRow,
       h("button", { onclick: async () => {
         const payload = {}; for (const f of fields) payload[f.key] = f.el.value;
         payload.profile = profileSelect.value;
+        payload.transparent_sprite = transparentBox.checked;
         try { await api(`${base}/style`, { method: "PUT", body: payload }); toast("已儲存"); } catch (error) { fail(error); }
       } }, "儲存"));
   }

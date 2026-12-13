@@ -1,0 +1,2607 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>差分 CG 場景</title>
+<style>
+  :root{
+    --bg:#09090d;
+    --panel:rgba(14,15,22,.82);
+    --panel-border:rgba(255,255,255,.12);
+    --accent:#e86a92;
+    --accent-soft:rgba(232,106,146,.22);
+    --text:#f2f3f7;
+    --muted:#9da4b4;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;font:14px/1.55 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--text);user-select:none}
+  canvas{display:block;width:100vw;height:100vh;cursor:pointer}
+  canvas.panning{cursor:grabbing}
+  #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;background:#0b0c12;z-index:99}
+
+  /* 頂部浮動工具列 */
+  #topbar{
+    position:fixed;top:14px;right:14px;z-index:20;display:flex;gap:8px;align-items:center;
+    transition:opacity .25s ease;
+  }
+  .btn{
+    background:var(--panel);color:var(--text);border:1px solid var(--panel-border);
+    border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer;
+    backdrop-filter:blur(10px);transition:background .15s,border-color .15s,transform .08s;
+  }
+  .btn:hover{background:rgba(36,40,56,.9);border-color:rgba(255,255,255,.26)}
+  .btn:active{transform:scale(.97)}
+  .btn.active{background:var(--accent-soft);border-color:var(--accent);color:#fff}
+  .btn.accent{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .btn.accent:hover{background:#f27aa0}
+
+  /* 自由鑑賞側邊控制面板 */
+  #panel{
+    position:fixed;left:14px;top:14px;bottom:14px;width:286px;z-index:18;
+    background:var(--panel);border:1px solid var(--panel-border);border-radius:14px;
+    backdrop-filter:blur(12px);padding:14px 14px 16px;overflow-y:auto;
+    display:flex;flex-direction:column;gap:12px;
+  }
+  #panel::-webkit-scrollbar{width:5px}
+  #panel::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:4px}
+  .p-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .p-head h1{margin:0;font-size:14px;font-weight:600;letter-spacing:.3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .p-fps{font-size:11px;color:var(--muted);flex:none}
+  .sec{border-top:1px solid rgba(255,255,255,.09);padding-top:10px;display:flex;flex-direction:column;gap:7px}
+  .sec-title{font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.6px;text-transform:uppercase}
+  .pills{display:flex;flex-wrap:wrap;gap:6px}
+  .pill{
+    background:rgba(255,255,255,.06);color:#d7dce6;border:1px solid rgba(255,255,255,.11);
+    border-radius:7px;padding:4px 10px;font-size:12px;cursor:pointer;transition:all .14s;
+  }
+  .pill:hover{background:rgba(255,255,255,.12)}
+  .pill.on{background:var(--accent-soft);border-color:var(--accent);color:#fff;font-weight:600}
+  .ctrl-row{display:flex;align-items:center;gap:8px;font-size:12px}
+  .ctrl-row span.lbl{width:64px;flex:none;color:#cfd4e0}
+  .ctrl-row input[type=range]{flex:1;min-width:0;accent-color:var(--accent)}
+  .ctrl-row b.val{width:38px;text-align:right;font-weight:500;color:var(--muted);font-size:11px}
+  .ctrl-row select{
+    flex:1;min-width:0;background:rgba(22,25,36,.95);color:var(--text);
+    border:1px solid rgba(255,255,255,.16);border-radius:6px;padding:4px 6px;font-size:12px;
+  }
+  .checks{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:#d7dce6}
+  .checks label{display:flex;align-items:center;gap:5px;cursor:pointer}
+  .checks input{accent-color:var(--accent)}
+  .hint{font-size:11px;color:var(--muted);line-height:1.45}
+
+  /* AVG 劇情對話框 */
+  #avgBox{
+    position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:19;
+    width:min(860px,calc(100vw - 32px));
+    background:linear-gradient(180deg,rgba(14,15,24,.78),rgba(10,11,18,.90));
+    border:1px solid rgba(255,255,255,.16);border-radius:14px;
+    backdrop-filter:blur(12px);padding:18px 22px 14px;
+    box-shadow:0 14px 40px rgba(0,0,0,.48);
+  }
+  #avgSpeaker{
+    position:absolute;top:-15px;left:20px;
+    background:linear-gradient(135deg,#d95884,#9f4678);
+    color:#fff;font-size:13px;font-weight:600;padding:3px 14px;border-radius:999px;
+    box-shadow:0 4px 12px rgba(0,0,0,.35);letter-spacing:.5px;
+  }
+  #avgText{
+    min-height:54px;font-size:16px;line-height:1.7;color:#f6f7fb;
+    text-shadow:0 1px 2px rgba(0,0,0,.6);letter-spacing:.3px;
+  }
+  #avgCaret{
+    display:inline-block;margin-left:6px;color:var(--accent);font-size:12px;
+    animation:bob 1s infinite ease-in-out;
+  }
+  @keyframes bob{0%,100%{transform:translateY(0);opacity:.45}50%{transform:translateY(3px);opacity:1}}
+  #avgFoot{
+    margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08);
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    font-size:12px;color:var(--muted);
+  }
+  #avgFoot .grp{display:flex;gap:6px;align-items:center}
+  /* 表情特寫小分鏡：型式 corner／slant／round／band／full */
+  #closeup{position:fixed;z-index:15;pointer-events:none;opacity:0;transition:opacity .22s ease,transform .22s ease;
+    --u:min(100vw,100vh);}
+  #closeup.on{opacity:1}
+  #closeup .cu-in{position:absolute;inset:0;overflow:hidden;background:#111}
+  #closeup img{width:100%;height:100%;object-fit:cover;display:block}
+  #closeup.corner,#closeup.slant,#closeup.round{width:calc(var(--u) * var(--k));height:calc(var(--u) * var(--k))}
+  #closeup.corner .cu-in{border:3px solid rgba(255,255,255,.92);border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.55)}
+  #closeup.round .cu-in{border:3px solid rgba(255,255,255,.92);border-radius:50%;box-shadow:0 10px 30px rgba(0,0,0,.55)}
+  #closeup.slant{filter:drop-shadow(0 0 0 #fff) drop-shadow(0 8px 18px rgba(0,0,0,.6))}
+  #closeup.slant .cu-in{clip-path:polygon(9% 0,100% 0,91% 100%,0 100%);background:#fff}
+  #closeup.slant img{transform:scale(.965)}
+  #closeup.band{left:0!important;width:100vw;height:22vh}
+  #closeup.band .cu-in{border-top:4px solid rgba(255,255,255,.92);border-bottom:4px solid rgba(255,255,255,.92);box-shadow:0 8px 26px rgba(0,0,0,.55)}
+  #closeup.band img{object-position:50% 34%}
+  #closeup.full{left:0!important;top:0!important;width:100vw;height:100vh}
+  #closeup.shake{animation:cushake .32s linear}
+  @keyframes cushake{0%,100%{translate:0 0}20%{translate:-6px 3px}40%{translate:5px -4px}60%{translate:-4px -2px}80%{translate:3px 3px}}
+  .hidden{display:none!important}
+  #curtain{position:fixed;inset:0;background:#06060a;opacity:0;pointer-events:none;z-index:25;transition:opacity .22s ease}
+  #curtain.on{opacity:1}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="fxc" style="position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none"></canvas>
+<div id="err">這個瀏覽器不支援 WebGL2，請改用較新的 Chrome、Edge 或 Firefox。</div>
+<div id="topbar"></div>
+<div id="panel" class="hidden"></div>
+<div id="avgBox" class="hidden"></div>
+<div id="curtain"></div>
+<div id="closeup"><div class="cu-in"><img alt=""></div></div>
+
+<script>
+"use strict";
+const CFG = /*__CG_CONFIG__*/null;
+const ASSETS = /*__CG_ASSETS__*/null;
+function showErr(msg) {
+  const elErr = document.getElementById("err");
+  if (elErr && elErr.style.display !== "flex") {
+    elErr.textContent = msg;
+    elErr.style.display = "flex";
+  }
+}
+addEventListener("error", (e) => showErr("執行錯誤：" + (e.message || e.error)));
+if (!CFG || !ASSETS) {
+  showErr("這是未封裝的範本檔（template_cg.html）。請開啟打包後的 .html（例如 build\\cg_test\\2026-08-26_00008.html 或 build\\cg_demo\\demo_avg_cg.html），不要直接開 template_cg.html。");
+  throw new Error("template opened directly without CFG/ASSETS");
+}
+document.title = CFG.title || "差分 CG 場景";
+
+const P = new URLSearchParams(location.search);
+const TAU = Math.PI * 2;
+const LOOP = P.has("loop") ? Math.max(2, parseFloat(P.get("loop"))) : 0;
+const PERIOD = LOOP || 120;
+const SEED = P.has("seed") ? parseInt(P.get("seed"), 10) : (CFG.seed || 7);
+const MANUAL = P.has("manual");
+const FIXED_T = P.has("t") ? parseFloat(P.get("t")) : null;
+
+const qf = (w) => Math.max(1, Math.round(w * PERIOD / TAU)) * TAU / PERIOD;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+
+/* ================= 氣氛與粒子定義 ================= */
+const MOODS = {
+  neutral:      { name: "原圖無濾鏡", exp: 1.00, sat: 1.00, tint: [1.00, 1.00, 1.00], vig: 0.00, glow: 0.00 },
+  day:          { name: "日光",     exp: 1.00, sat: 1.00, tint: [1.00, 1.00, 1.00], vig: 0.22, glow: 0.00 },
+  dusk:         { name: "黃昏",     exp: 0.96, sat: 1.08, tint: [1.10, 0.94, 0.80], vig: 0.30, glow: 0.03 },
+  night:        { name: "夜色",     exp: 0.68, sat: 0.88, tint: [0.78, 0.86, 1.12], vig: 0.40, glow: 0.01 },
+  indoor_day:   { name: "室內·日光", exp: 0.98, sat: 1.00, tint: [1.01, 1.00, 0.97], vig: 0.20, glow: 0.00 },
+  indoor_night: { name: "室內·夜燈", exp: 0.88, sat: 0.98, tint: [1.06, 0.96, 0.86], vig: 0.34, glow: 0.03 },
+  candle:       { name: "燭光",     exp: 0.84, sat: 1.04, tint: [1.14, 0.92, 0.74], vig: 0.40, glow: 0.05 },
+  dreamy:       { name: "夢幻柔光", exp: 0.98, sat: 1.05, tint: [1.03, 0.96, 1.02], vig: 0.26, glow: 0.05 },
+  // ── 動作／冒險（刀劍、槍擊、機器人）──
+  battle_day:   { name: "戰鬥·晴空", exp: 1.02, sat: 1.12, tint: [1.04, 1.00, 0.94], vig: 0.36, glow: 0.02 },
+  battle_dusk:  { name: "戰鬥·夕燒", exp: 0.90, sat: 1.18, tint: [1.20, 0.88, 0.70], vig: 0.45, glow: 0.08 },
+  battle_night: { name: "戰鬥·夜襲", exp: 0.55, sat: 0.90, tint: [0.70, 0.82, 1.15], vig: 0.50, glow: 0.05 },
+  hangar:       { name: "機庫冷光", exp: 0.80, sat: 0.85, tint: [0.86, 0.98, 1.12], vig: 0.42, glow: 0.06 },
+  explosion:    { name: "爆炎",     exp: 1.10, sat: 1.20, tint: [1.30, 0.95, 0.65], vig: 0.50, glow: 0.18 },
+  rain_night:   { name: "雨夜",     exp: 0.60, sat: 0.80, tint: [0.74, 0.84, 1.00], vig: 0.52, glow: 0.03 },
+};
+const PARTICLES = {
+  none:   { name: "無粒子",  shape: -1, count: 0 },
+  dust:   { name: "光塵",    shape: 0, add: 1, count: 65, size: [4, 9],   vy: -0.012, alpha: 0.55, cols: [[1.0, 0.94, 0.82]] },
+  sakura: { name: "櫻花",    shape: 1, add: 0, count: 40, size: [14, 24], vy:  0.055, alpha: 0.88, cols: [[1.0, 0.68, 0.80], [1.0, 0.80, 0.88]] },
+  steam:  { name: "熱氣",    shape: 2, add: 0, count: 18, size: [42, 82], vy: -0.042, alpha: 0.12, cols: [[1.0, 0.96, 0.98]] },
+  bokeh:  { name: "柔光斑",  shape: 3, add: 1, count: 28, size: [28, 72], vy: -0.008, alpha: 0.34, cols: [[1.0, 0.82, 0.62], [1.0, 0.68, 0.78], [0.95, 0.90, 0.80]] },
+  hearts: { name: "愛心光點",shape: 4, add: 1, count: 32, size: [14, 26], vy: -0.042, alpha: 0.62, cols: [[1.0, 0.45, 0.68], [1.0, 0.64, 0.80], [1.0, 0.35, 0.56]] },
+  // ── 動作／冒險 ──
+  sparks: { name: "火花",    shape: 5, add: 1, count: 50, size: [10, 26], vy: -0.30, alpha: 0.92, wob: 1.6, cols: [[1.0, 0.72, 0.30], [1.0, 0.88, 0.55]] },
+  embers: { name: "餘燼",    shape: 0, add: 1, count: 45, size: [3, 8],   vy: -0.07, alpha: 0.85, wob: 1.2, cols: [[1.0, 0.55, 0.20], [1.0, 0.75, 0.32]] },
+  rain:   { name: "雨",      shape: 5, add: 0, count: 80, size: [10, 24], vy: 1.15,  alpha: 0.42, wob: 0.0, ang: 1.75, cols: [[0.78, 0.86, 1.0]] },
+  smoke:  { name: "硝煙",    shape: 2, add: 0, count: 24, size: [90, 180],vy: -0.03, alpha: 0.30, cols: [[0.26, 0.25, 0.27], [0.42, 0.40, 0.38]] },
+  debris: { name: "碎石",    shape: 6, add: 0, count: 40, size: [6, 14],  vy: 0.14,  alpha: 0.92, wob: 0.6, cols: [[0.42, 0.38, 0.34], [0.58, 0.52, 0.46]] },
+  snow:   { name: "雪",      shape: 0, add: 0, count: 60, size: [3, 7],   vy: 0.045, alpha: 0.85, cols: [[1.0, 1.0, 1.0]] },
+};
+const RHYTHM_NAMES = ["停", "慢", "中", "快", "衝刺"];
+const RHYTHM_HZ = [0, 0.75, 1.35, 2.25, 3.4];
+
+/* ================= 狀態 ================= */
+const d0 = CFG.defaults || {};
+const state = {
+  mode: P.get("mode") || d0.mode || ((CFG.script && CFG.script.length) ? "avg" : "gallery"),
+  fitMode: P.get("fit") || d0.fit_mode || (CFG.aspect < 1.0 ? "fit" : "cover"),
+  uiHidden: P.get("ui") === "0",
+  mood: (P.get("mood") && MOODS[P.get("mood")]) ? P.get("mood") : (MOODS[d0.mood] ? d0.mood : "neutral"),
+  particle: (P.get("particle") && PARTICLES[P.get("particle")]) ? P.get("particle") : (PARTICLES[d0.particle] ? d0.particle : "none"),
+  breathe: d0.breathe !== undefined ? !!d0.breathe : true,
+  breathRate: d0.breath_rate != null ? Number(d0.breath_rate) : 1.0,
+  blink: d0.blink !== undefined ? !!d0.blink : true,
+  talk: P.get("talk") === "1",
+  autoCam: d0.auto_cam !== undefined ? !!d0.auto_cam : true,
+  rhythm: P.has("rhythm") ? clamp(parseInt(P.get("rhythm"), 10), 0, 4) : (d0.rhythm != null ? clamp(Number(d0.rhythm), 0, 4) : 0),
+  rhythmAngle: d0.rhythm_angle != null ? Number(d0.rhythm_angle) : 90,
+  rhythmAmp: d0.rhythm_amp != null ? Number(d0.rhythm_amp) : 0.015,
+  jiggle: d0.jiggle != null ? Number(d0.jiggle) : 0.65,
+  flutter: d0.flutter != null ? Number(d0.flutter) : 0.7,
+  fxScale: d0.fx_scale != null ? clamp(Number(d0.fx_scale), 0.4, 2.2) : 1.0,
+  groups: {},      // groupId -> itemId (single) 或 Set<itemId> (multi)
+  cameraId: (CFG.cameras && CFG.cameras[0]) ? CFG.cameras[0].id : "full",
+  camTarget: { x: 0.5, y: 0.5, zoom: 1.0 },
+  camCur: { x: 0.5, y: 0.5, zoom: 1.0 },
+  scriptIdx: 0,
+  autoPlay: false,
+};
+
+// 初始化各差分群組預設值
+for (const g of (CFG.groups || [])) {
+  if (g.mode === "multi") {
+    const s = new Set();
+    for (const it of g.items) if (it.default) s.add(it.id);
+    state.groups[g.id] = s;
+  } else {
+    state.groups[g.id] = g.default || (g.items[0] ? g.items[0].id : null);
+  }
+}
+
+function setCamera(id) {
+  const c = (CFG.cameras || []).find((x) => x.id === id);
+  if (!c) return;
+  state.cameraId = c.id;
+  state.camTarget.x = c.x;
+  state.camTarget.y = c.y;
+  state.camTarget.zoom = c.zoom;
+}
+setCamera(state.cameraId);
+state.camCur = Object.assign({}, state.camTarget);
+
+function isLayerActive(layer) {
+  const v = state.groups[layer.group];
+  if (v instanceof Set) return v.has(layer.item);
+  return v === layer.item;
+}
+function isBlinkSuppressed() {
+  for (const g of (CFG.groups || [])) {
+    const v = state.groups[g.id];
+    for (const it of g.items) {
+      if (!it.disable_blink) continue;
+      if (v instanceof Set ? v.has(it.id) : v === it.id) return true;
+    }
+  }
+  return false;
+}
+
+// 圖層平滑淡入淡出權重
+const layerAlpha = {};
+for (const l of (CFG.layers || [])) layerAlpha[l.key] = isLayerActive(l) ? 1 : 0;
+
+/* ================= 演出特效（高潮／震動／閃白） ================= */
+const fx = { flash: 0, flashPhase: 0, shake: 0, climaxBoost: 0, punch: 0 };
+function triggerShake(power = 1.0) { fx.shake = Math.max(fx.shake, power); }
+function triggerFlash(power = 0.85) { fx.flash = Math.max(fx.flash, power); fx.flashPhase = 0; }
+function triggerClimax() {
+  fx.flash = 1.0;
+  fx.flashPhase = 0;
+  fx.shake = 1.35;
+  fx.climaxBoost = 1.0;
+}
+
+
+/* ================= 動作類 2D 演出疊層（斬擊／槍口火光／衝擊／爆炸／速度線／鎖定／光束） ================= */
+const FX2 = {
+  slash:      { name: "斬擊",     dur: 0.50 },
+  muzzle:     { name: "槍口火光", dur: 0.20 },
+  impact:     { name: "衝擊",     dur: 0.65 },
+  explosion:  { name: "爆炸",     dur: 1.50 },
+  speedlines: { name: "速度線",   dur: 1.20 },
+  lockon:     { name: "鎖定",     dur: 1.70 },
+  beam:       { name: "光束",     dur: 0.95 },
+  glow:       { name: "光暈（區域）", dur: 1.80 },   // 區域光效：e.box＝圖上的框 [x0,y0,x1,y1]（0..1），隨鏡頭移動；機器人的感應器、眼燈用
+  flare:      { name: "閃光（區域）", dur: 0.55 },
+  tint:       { name: "變色（區域）", dur: 2.20 },
+  wave:       { name: "斬擊波（氣刃）", dur: 0.80 },
+  delayed_cut:{ name: "延遲斬痕", dur: 0.01 },
+  cutmark:    { name: "斬痕", dur: 1.30 },
+  multislash: { name: "多連斬", dur: 1.10 },
+  pierce:     { name: "突刺", dur: 0.50 },
+  impactframe:{ name: "衝擊畫格", dur: 0.16 },
+  hitstop:    { name: "定格", dur: 0.14 },
+  zoompunch:  { name: "推近衝擊", dur: 0.45 },
+  motionblur: { name: "方向模糊", dur: 0.50 },
+  radialblur: { name: "放射模糊", dur: 0.50 },
+  chroma:     { name: "色差", dur: 0.60 },
+  shockwave:  { name: "衝擊波環", dur: 0.90 },
+  crack:      { name: "畫面裂紋", dur: 1.60 },
+  chain:      { name: "連鎖爆炸", dur: 1.80 },
+  tracer:     { name: "彈道", dur: 0.80 },
+  shield:     { name: "護盾波紋", dur: 1.10 },
+  lightning:  { name: "雷電", dur: 0.70 },
+  flame:      { name: "火焰", dur: 1.60 },
+  onomato:    { name: "擬聲字", dur: 1.30 },
+  banner:     { name: "技名橫幅", dur: 2.20 },
+  vignette:   { name: "暗角", dur: 1.60 },
+  letterbox:  { name: "電影黑邊", dur: 2.60 },
+  focus:      { name: "聚焦", dur: 1.80 },
+  mono:       { name: "黑白", dur: 1.20 },
+  tilt:       { name: "畫面傾斜", dur: 0.90 },
+  aura:       { name: "蓄力氣場（區域）", dur: 2.20 },
+  snuff:      { name: "熄滅（區域）", dur: 2.40 },
+  frost:      { name: "結霜（區域）", dur: 2.40 },
+  burn:       { name: "燃燒（區域）", dur: 2.40 },
+  blush:      { name: "臉紅", dur: 1.75 },
+  emote:      { name: "情緒符號", dur: 1.50 },
+  heartbeat:  { name: "心跳脈衝", dur: 1.35 },
+  splash:     { name: "飛濺噴射", dur: 1.15, adult: true },
+};
+/* 圖上座標（0..1，左上角為原點）→ 畫面座標（0..1）。精確反推 mainFS 的呼吸、律動、視差、震動與鏡頭公式，確保特效完全貼合不偏移。 */
+const frameXform = { zoom: 1, parX: 0, parY: 0, shX: 0, shY: 0, breathe: 1, rx: 0, ry: 0 };
+function imgToScreen(ix, iy) {
+  const pad = state.fitMode === "fit" ? 1.0 : 1.045;
+  // 反推 uv_img = uv2 - uRhythmDisp * bodyMask
+  const dist = Math.hypot(ix - 0.5, iy - 0.55);
+  const tMask = clamp((dist - 0.1) / 0.65, 0, 1);
+  const bodyMask = 0.65 + 0.35 * (1.0 - tMask * tMask * (3.0 - 2.0 * tMask));
+  const uv2x = ix + frameXform.rx * bodyMask;
+  const uv2y = iy + frameXform.ry * bodyMask;
+  // 反推 uv2.y = 1.0 + (uv1.y - 1.0) / uBreath
+  const uv1x = uv2x;
+  const uv1y = 1.0 + (uv2y - 1.0) * (frameXform.breathe || 1.0);
+  // 反推 uv1 = uv0 + uPar * (depth - 0.45) * 0.015（預設 depth≈0.5）
+  const uv0x = uv1x - frameXform.parX * 0.00075;
+  const uv0y = uv1y - frameXform.parY * 0.00075;
+  // 反推 uv0 = (s - 0.5) / pad + 0.5 與 s = (vUv - 0.5) * cover / zoom + cam + shake
+  const sx = (uv0x - 0.5) * pad + 0.5;
+  const sy = (uv0y - 0.5) * pad + 0.5;
+  const z = frameXform.zoom || state.camCur.zoom || 1;
+  return [
+    (sx - state.camCur.x - frameXform.shX) * z / cover[0] + 0.5,
+    (sy - state.camCur.y - frameXform.shY) * z / cover[1] + 0.5,
+  ];
+}
+const fxc = document.getElementById("fxc");
+const fg = fxc.getContext("2d");
+const fxList = [];
+let fxHold = null;
+const fxEase = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+const fxSmooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+function fxRnd(seed) { let a = (seed * 9301 + 49297) | 0; return () => { a = (a * 1664525 + 1013904223) | 0; return ((a >>> 8) & 0xffff) / 65536; }; }
+function triggerFx(type, o) {
+  if (type === "delayed_cut") {   // 先收刀，過一下斬痕才出現
+    const d = o && o.delay != null ? o.delay : 0.6;
+    SFX.play("whoosh"); setTimeout(() => { triggerFx("cutmark", o); SFX.play("slash"); }, d * 1000);
+    return;
+  }
+  if (!FX2[type]) return;
+  if (o && o.color && !Array.isArray(o.color)) o = Object.assign({}, o, { color: hexToRgb(o.color) });
+  const e = Object.assign({ type, t0: performance.now() / 1000, seed: Math.floor(Math.random() * 1e6) }, o || {});
+  const pw = e.power != null ? e.power : 1;
+  if (type === "hitstop") {
+    const d = e.dur || FX2.hitstop.dur;
+    holdUntil = performance.now() / 1000 + d;
+    setTimeout(() => triggerShake(1.0 * pw), d * 1000);
+    return;
+  }
+  if (type === "zoompunch") { fx.punch = Math.max(fx.punch, pw); return; }
+  fxList.push(e);
+  if (type === "slash") { triggerShake(0.45); triggerFlash(0.30); }
+  else if (type === "muzzle") { triggerShake(0.30); triggerFlash(0.45); }
+  else if (type === "impact") { triggerShake(1.0); triggerFlash(0.60); }
+  else if (type === "explosion") { triggerShake(1.3); triggerFlash(1.0); }
+  else if (type === "beam") { triggerShake(0.40); triggerFlash(0.40); }
+  else if (type === "wave") { triggerShake(0.45 * pw); triggerFlash(0.25); }
+  else if (type === "cutmark") { triggerShake(0.9 * pw); triggerFlash(0.7); }
+  else if (type === "multislash") { triggerShake(0.5 * pw); for (let i = 0; i < Math.min(6, e.n || 3); i++) setTimeout(() => SFX.play("slash"), i * 140); }
+  else if (type === "pierce") { triggerShake(0.4 * pw); }
+  else if (type === "shockwave" || type === "crack") { triggerShake(0.9 * pw); triggerFlash(0.4); }
+  else if (type === "chain") { for (let i = 0; i < Math.min(6, e.n || 4); i++) setTimeout(() => { triggerShake(1.0); triggerFlash(0.7); SFX.play("boom"); }, i * 200); }
+  else if (type === "lightning") { triggerFlash(0.9); triggerShake(0.5); }
+  else if (type === "shield") { triggerShake(0.3); }
+  else if (type === "heartbeat") { SFX.play("heartbeat"); fx.punch = Math.max(fx.punch || 0, 0.22); }
+  else if (type === "splash") { SFX.play("splash"); triggerFlash(0.65); triggerShake(0.45); }
+}
+function hexToRgb(h) {
+  if (FXCOL[h]) return FXCOL[h];
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(h || ""));
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [90, 255, 220];
+}
+function runActionFx(v) {
+  if (!v) return;
+  const arr = Array.isArray(v) ? v : [v];
+  for (const it of arr) {
+    if (typeof it === "string") {
+      if (it === "climax") triggerClimax();
+      else if (it === "shake") triggerShake(1.0);
+      else if (it === "flash") triggerFlash(0.85);
+      else if (FX2[it]) triggerFx(it);
+    } else if (it && FX2[it.type]) {
+      triggerFx(it.type, it);
+    }
+  }
+}
+/* ===== 進階演出特效庫（方向性斬擊、命中、鏡頭後處理、文字、遠程、狀態）===== */
+const FXCOL = { white: [255, 255, 255], red: [255, 70, 60], blue: [90, 150, 255], cyan: [90, 235, 255], gold: [255, 215, 90], green: [110, 255, 150], purple: [190, 120, 255], orange: [255, 150, 50], black: [10, 10, 14] };
+const FX_PRE = new Set(["motionblur", "radialblur", "chroma"]);       // 先畫：複製主畫面做模糊／色差
+const FX_DIR = { right: [1, 0], left: [-1, 0], up: [0, -1], down: [0, 1] };
+let holdUntil = 0;                                                    // 定格（hit stop）：這之前畫面凍結
+let postLast = "";
+let fxTmp = null;
+function fxTmpCanvas(w, h) {
+  if (!fxTmp) fxTmp = document.createElement("canvas");
+  if (fxTmp.width !== w || fxTmp.height !== h) { fxTmp.width = w; fxTmp.height = h; }
+  return fxTmp;
+}
+function fxPre(g, W, H, e, p) {
+  const pw = e.power || 1, env = Math.sin(Math.PI * clamp(p, 0, 1)), cx = (e.x != null ? e.x : 0.5) * W, cy = (e.y != null ? e.y : 0.5) * H, m = Math.max(W, H);
+  g.save();
+  if (e.type === "motionblur") {
+    const ang = e.angle != null ? e.angle : Math.atan2((FX_DIR[e.dir || "right"] || [1, 0])[1], (FX_DIR[e.dir || "right"] || [1, 0])[0]);
+    const amp = m * 0.035 * pw * env, n = 9;
+    for (let i = 1; i <= n; i++) {
+      const o = (i / n - 0.5) * 2 * amp;
+      g.globalAlpha = 1 / (i + 1);
+      g.drawImage(canvas, Math.cos(ang) * o, Math.sin(ang) * o, W, H);
+    }
+  } else if (e.type === "radialblur") {
+    const amp = 0.10 * pw * env, n = 9;
+    for (let i = 1; i <= n; i++) {
+      const s = 1 + amp * i / n;
+      g.globalAlpha = 1 / (i + 1);
+      g.drawImage(canvas, cx - cx * s, cy - cy * s, W * s, H * s);
+    }
+  } else if (e.type === "chroma") {
+    const d = m * 0.012 * pw * env + 0.5, t = fxTmpCanvas(W, H), tg = t.getContext("2d");
+    for (const [col, sgn] of [["rgb(255,0,0)", 1], ["rgb(0,255,255)", -1]]) {
+      tg.globalCompositeOperation = "source-over"; tg.clearRect(0, 0, W, H); tg.drawImage(canvas, 0, 0, W, H);
+      tg.globalCompositeOperation = "multiply"; tg.fillStyle = col; tg.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = "lighter"; g.globalAlpha = 0.55 * env;
+      g.drawImage(t, sgn * d, 0);
+    }
+  }
+  g.restore();
+}
+function fxPost(act) {
+  let flt = "", tf = "";
+  for (const [e, p] of act) {
+    const env = Math.sin(Math.PI * clamp(p, 0, 1));
+    if (e.type === "impactframe") {
+      const ph = Math.min(2, Math.floor(p * 3));
+      flt = ["grayscale(1) invert(1) contrast(1.8)", "grayscale(1) contrast(2.6) brightness(0.55)", "grayscale(1) invert(1) contrast(2.2)"][ph];
+    } else if (e.type === "mono") {
+      flt = `grayscale(${(0.25 + 0.75 * clamp(env * 2.2, 0, 1)).toFixed(2)}) contrast(1.15)`;
+    } else if (e.type === "tilt") {
+      const sg = e.dir === "left" ? -1 : 1;
+      tf = `rotate(${(sg * 5 * (e.power || 1) * Math.pow(env, 0.6)).toFixed(2)}deg) scale(1.12)`;
+    }
+  }
+  const key = flt + "|" + tf;
+  if (key !== postLast) { canvas.style.filter = flt; canvas.style.transform = tf; postLast = key; }
+}
+function fxBolt(r, x0, y0, x1, y1, rough) {
+  let pts = [[x0, y0], [x1, y1]], off = Math.hypot(x1 - x0, y1 - y0) * rough;
+  for (let it = 0; it < 6; it++) {
+    const nx = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, o = (r() - 0.5) * off;
+      nx.push(a, [mx - dy / l * o, my + dx / l * o]);
+    }
+    nx.push(pts[pts.length - 1]); pts = nx; off *= 0.55;
+  }
+  return pts;
+}
+function fxFlame(g, cx, cy, w, h, p, seed, env) {
+  const r = fxRnd(seed), N = 34;
+  g.save(); g.globalCompositeOperation = "lighter";
+  for (let i = 0; i < N; i++) {
+    const ph = (p * 1.7 + r()) % 1, bx = cx + (r() - 0.5) * w, x = bx + Math.sin(ph * 6 + i) * w * 0.12, y = cy - ph * h;
+    const rad = Math.max(1, w * 0.30 * (1 - ph) * (0.6 + r() * 0.6)), al = (1 - ph) * 0.55 * env;
+    const c = ph < 0.3 ? [255, 240, 170] : ph < 0.65 ? [255, 150, 40] : [210, 60, 25];
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, `rgba(${c[0]},${c[1]},${c[2]},${al})`); gr.addColorStop(1, `rgba(${c[0]},${c[1]},${c[2]},0)`);
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, TAU); g.fill();
+  }
+  g.restore();
+}
+function fxStar(g, x, y, len, a) {
+  g.strokeStyle = `rgba(220,240,255,${a})`; g.lineWidth = Math.max(1, len * 0.12); g.lineCap = "round";
+  g.beginPath(); g.moveTo(x - len, y); g.lineTo(x + len, y); g.moveTo(x, y - len); g.lineTo(x, y + len); g.stroke();
+  g.lineWidth = Math.max(1, len * 0.07); g.beginPath();
+  g.moveTo(x - len * 0.55, y - len * 0.55); g.lineTo(x + len * 0.55, y + len * 0.55); g.moveTo(x - len * 0.55, y + len * 0.55); g.lineTo(x + len * 0.55, y - len * 0.55); g.stroke();
+}
+/* 狀態類區域特效：熄滅／結霜／燃燒／蓄力氣場（只畫疊層，不重畫原圖） */
+function fxState(g, W, H, e, p, cx, cy, rx, ry, R, col) {
+  const env = fxSmooth(0, 0.22, p) * (1 - fxSmooth(0.8, 1, p)), r = fxRnd(e.seed || 7);
+  g.save();
+  if (e.type === "snuff") {
+    if (p < 0.3) {   // 先閃一下橘紅再滅
+      g.globalCompositeOperation = "lighter";
+      const a = (1 - p / 0.3) * (0.6 + 0.4 * Math.sin(p * 90)), gr = g.createRadialGradient(cx, cy, 0, cx, cy, R * 1.6);
+      gr.addColorStop(0, `rgba(255,170,70,${a})`); gr.addColorStop(1, "rgba(255,90,20,0)");
+      g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, R * 1.6, 0, TAU); g.fill();
+    }
+    g.globalCompositeOperation = "source-over";
+    const gr2 = g.createRadialGradient(cx, cy, 0, cx, cy, R * 1.5);
+    gr2.addColorStop(0, `rgba(24,22,24,${0.8 * env})`); gr2.addColorStop(0.6, `rgba(30,28,30,${0.5 * env})`); gr2.addColorStop(1, "rgba(30,28,30,0)");
+    g.fillStyle = gr2; g.beginPath(); g.arc(cx, cy, R * 1.5, 0, TAU); g.fill();
+    g.lineCap = "round";
+    for (let i = 0; i < 4; i++) {   // 輕煙往上飄散
+      const ph = clamp((p - 0.12 - i * 0.05) / 0.8, 0, 1), sx = cx + (r() - 0.5) * R, h = R * (4 + r() * 3) * fxEase(ph), al = Math.sin(Math.PI * ph) * 0.5;
+      if (ph <= 0) continue;
+      g.strokeStyle = `rgba(205,205,212,${al})`; g.lineWidth = R * (0.3 + ph * 0.9);
+      g.beginPath(); g.moveTo(sx, cy);
+      for (let k = 1; k <= 12; k++) { const u = k / 12; g.lineTo(sx + Math.sin(u * 5 + i + p * 4) * R * (0.4 + u * 1.2), cy - h * u); }
+      g.stroke();
+    }
+  } else if (e.type === "frost") {
+    g.globalCompositeOperation = "lighter";
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, R * 1.6);
+    gr.addColorStop(0, `rgba(170,225,255,${0.55 * env})`); gr.addColorStop(1, "rgba(120,190,255,0)");
+    g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, R * 1.6, 0, TAU); g.fill();
+    for (let i = 0; i < 14; i++) {
+      const a = r() * TAU, d = Math.sqrt(r()) * R * 1.3, ph = r() * TAU, tw = Math.max(0, Math.sin(p * TAU * 1.6 + ph));
+      fxStar(g, cx + Math.cos(a) * d * (rx / R), cy + Math.sin(a) * d * (ry / R), R * (0.12 + r() * 0.22), tw * env);
+    }
+    g.strokeStyle = `rgba(230,246,255,${0.6 * env})`; g.lineWidth = Math.max(1.5, R * 0.06);
+    g.beginPath(); g.ellipse(cx, cy, rx * 1.1, ry * 1.1, 0, 0, TAU); g.stroke();
+  } else if (e.type === "burn") {
+    g.globalCompositeOperation = "lighter";
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, R * 2);
+    gr.addColorStop(0, `rgba(255,150,50,${0.45 * env})`); gr.addColorStop(1, "rgba(255,80,10,0)");
+    g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, R * 2, 0, TAU); g.fill();
+    fxFlame(g, cx, cy + ry * 0.6, Math.max(rx * 2.2, R), R * 5, p, e.seed || 3, env);
+  } else if (e.type === "aura") {
+    g.globalCompositeOperation = "lighter";
+    const pulse = 0.6 + 0.4 * Math.sin(p * TAU * 3.5), gr = g.createRadialGradient(cx, cy, 0, cx, cy, R * 2.2);
+    gr.addColorStop(0, `rgba(${col[0]},${col[1]},${col[2]},${0.5 * env * pulse})`); gr.addColorStop(1, `rgba(${col[0]},${col[1]},${col[2]},0)`);
+    g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, R * 2.2, 0, TAU); g.fill();
+    for (let k = 0; k < 2; k++) {
+      const q = (p * 1.6 + k * 0.5) % 1;
+      g.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${(1 - q) * 0.6 * env})`; g.lineWidth = Math.max(1, R * 0.08);
+      g.beginPath(); g.arc(cx, cy, R * (0.6 + q * 2.2), 0, TAU); g.stroke();
+    }
+    g.lineCap = "round";
+    for (let i = 0; i < 18; i++) {
+      const ph = (p * 1.8 + r()) % 1, x = cx + (r() - 0.5) * R * 3.2, y = cy + R * 0.8 - ph * R * 5, l = R * (0.4 + r() * 0.7);
+      g.strokeStyle = `rgba(255,255,255,${(1 - ph) * 0.7 * env})`; g.lineWidth = 1 + r() * 2;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - l); g.stroke();
+    }
+  }
+  g.restore();
+}
+/* 進階特效本體；回傳 true 表示已處理 */
+function fxDrawAdv(g, W, H, e, p, cx, cy, m, r) {
+  const pw = e.power || 1, col = e.color || null;
+  const fade = (a, b) => 1 - fxSmooth(a, b, p);
+  if (e.type === "wave") {
+    const c = col || [120, 220, 255], dv = FX_DIR[e.dir || "right"] || [1, 0];
+    const base = e.angle != null ? e.angle : Math.atan2(dv[1], dv[0]), dx = Math.cos(base), dy = Math.sin(base), nx = -dy, ny = dx;
+    const travel = m * 1.3, has = e.ax != null;
+    const sx = has ? cx : cx - dx * travel * 0.5, sy = has ? cy : cy - dy * travel * 0.5;
+    const q = 1 - Math.pow(1 - clamp(p / 0.85, 0, 1), 2.2), A = fxSmooth(0, 0.08, p) * fade(0.55, 1);
+    const cres = (qq, a, k) => {
+      const px = sx + dx * travel * qq, py = sy + dy * travel * qq, h = m * 0.30 * pw * k, L = m * 0.16 * pw * k, T = L * 1.15;
+      g.save(); g.translate(px, py); g.rotate(base);
+      g.beginPath();
+      for (let i = 0; i <= 24; i++) { const v = -h + 2 * h * i / 24, s = 1 - (v / h) * (v / h); g.lineTo(L * s, v); }
+      for (let i = 24; i >= 0; i--) { const v = -h + 2 * h * i / 24, s = 1 - (v / h) * (v / h); g.lineTo(L * s - T * Math.pow(s, 0.7), v); }
+      g.closePath();
+      const gr = g.createLinearGradient(-T, 0, L, 0);
+      gr.addColorStop(0, `rgba(${c[0]},${c[1]},${c[2]},0)`); gr.addColorStop(0.65, `rgba(${c[0]},${c[1]},${c[2]},${0.6 * a})`); gr.addColorStop(1, `rgba(255,255,255,${a})`);
+      g.fillStyle = gr; g.shadowColor = `rgba(${c[0]},${c[1]},${c[2]},${a})`; g.shadowBlur = m * 0.025; g.fill();
+      g.restore();
+    };
+    for (let k = 5; k >= 0; k--) cres(Math.max(0, q - k * 0.035), A * (1 - k / 6) * (k ? 0.45 : 1), 1 - k * 0.035);
+    g.lineCap = "round";
+    for (let i = 0; i < 9; i++) {   // 後方的氣流線
+      const v = (r() - 0.5) * m * 0.5 * pw, len = m * (0.12 + r() * 0.22), px = sx + dx * travel * q + nx * v, py = sy + dy * travel * q + ny * v;
+      g.strokeStyle = `rgba(${c[0]},${c[1]},${c[2]},${A * 0.5})`; g.lineWidth = 1 + r() * 2;
+      g.beginPath(); g.moveTo(px - dx * m * 0.08, py - dy * m * 0.08); g.lineTo(px - dx * (m * 0.08 + len), py - dy * (m * 0.08 + len)); g.stroke();
+    }
+  } else if (e.type === "cutmark") {
+    const c = col || [200, 235, 255], ang = e.angle != null ? e.angle : -0.5 - r() * 0.5, dx = Math.cos(ang), dy = Math.sin(ang), nx = -dy, ny = dx;
+    const grow = fxEase(p / 0.12), a = fade(0.3, 1), gap = m * 0.014 * fxEase(p / 0.6) * pw, len = m * 0.95 * pw * grow;
+    g.lineCap = "round";
+    const ln = (off, w, st) => { g.strokeStyle = st; g.lineWidth = w; g.beginPath(); g.moveTo(cx + nx * off - dx * len / 2, cy + ny * off - dy * len / 2); g.lineTo(cx + nx * off + dx * len / 2, cy + ny * off + dy * len / 2); g.stroke(); };
+    ln(0, m * 0.03 * (1 - p * 0.6), `rgba(${c[0]},${c[1]},${c[2]},${0.35 * a})`);
+    ln(-gap, m * 0.006, `rgba(${c[0]},${c[1]},${c[2]},${0.9 * a})`); ln(gap, m * 0.006, `rgba(${c[0]},${c[1]},${c[2]},${0.9 * a})`);
+    ln(0, m * 0.005 * (1 - p), `rgba(255,255,255,${a})`);
+    for (let i = 0; i < 16; i++) {
+      const u = (r() - 0.5), sd = r() < 0.5 ? -1 : 1, d = m * 0.15 * fxEase(p / 0.7) * (0.3 + r());
+      g.fillStyle = `rgba(255,255,255,${a * 0.8})`; g.beginPath();
+      g.arc(cx + dx * u * len + nx * sd * (gap + d), cy + dy * u * len + ny * sd * (gap + d), 1 + r() * 2.2, 0, TAU); g.fill();
+    }
+  } else if (e.type === "multislash") {
+    const n = clamp(e.n || 3, 2, 6), base = e.angle != null ? e.angle : -0.6;
+    for (let i = 0; i < n; i++) {
+      const sp = clamp((p - i * 0.9 / n * 0.55) / 0.5, 0, 0.999);
+      if (sp <= 0) continue;
+      const ang = base + [0, 1.1, -0.35, 0.75, -0.8, 1.5][i];
+      fxDrawOne(g, W, H, { type: "slash", x: cx / W, y: cy / H, angle: ang, seed: e.seed + i * 31, color: e.color }, sp);
+    }
+  } else if (e.type === "pierce") {
+    const c = col || [255, 255, 255], ang = e.angle != null ? e.angle : Math.atan2((FX_DIR[e.dir || "right"] || [1, 0])[1], (FX_DIR[e.dir || "right"] || [1, 0])[0]);
+    const dx = Math.cos(ang), dy = Math.sin(ang), len = m * 1.1 * pw * fxEase(p / 0.18), a = fade(0.35, 1), w0 = m * 0.018 * pw * (1 - p * 0.5);
+    g.beginPath(); g.moveTo(cx - dy * w0, cy + dx * w0); g.lineTo(cx + dx * len, cy + dy * len); g.lineTo(cx + dy * w0, cy - dx * w0); g.closePath();
+    const gr = g.createLinearGradient(cx, cy, cx + dx * len, cy + dy * len);
+    gr.addColorStop(0, `rgba(${c[0]},${c[1]},${c[2]},${0.9 * a})`); gr.addColorStop(1, `rgba(255,255,255,${a})`);
+    g.fillStyle = gr; g.shadowColor = `rgba(${c[0]},${c[1]},${c[2]},${a})`; g.shadowBlur = m * 0.02; g.fill();
+  } else if (e.type === "shockwave") {
+    const R = m * 0.42 * pw * fxEase(p / 0.8), a = fade(0.2, 1), sq = 0.62, c = col || [255, 245, 220];
+    g.save(); g.translate(cx, cy); g.scale(1, sq);
+    g.strokeStyle = `rgba(255,255,255,${a})`; g.lineWidth = Math.max(1, m * 0.03 * (1 - p)); g.beginPath(); g.arc(0, 0, R, 0, TAU); g.stroke();
+    g.strokeStyle = `rgba(${c[0]},${c[1]},${c[2]},${0.6 * a})`; g.lineWidth = Math.max(1, m * 0.012); g.beginPath(); g.arc(0, 0, R * 0.78, 0, TAU); g.stroke();
+    g.globalCompositeOperation = "source-over";
+    for (let i = 0; i < 24; i++) {   // 塵環
+      const aa = r() * TAU, rr = R * (0.8 + r() * 0.25), s = m * 0.035 * (0.6 + p) * (0.6 + r() * 0.8);
+      const gr = g.createRadialGradient(Math.cos(aa) * rr, Math.sin(aa) * rr, 0, Math.cos(aa) * rr, Math.sin(aa) * rr, s);
+      gr.addColorStop(0, `rgba(190,180,165,${0.32 * a})`); gr.addColorStop(1, "rgba(190,180,165,0)");
+      g.fillStyle = gr; g.beginPath(); g.arc(Math.cos(aa) * rr, Math.sin(aa) * rr, s, 0, TAU); g.fill();
+    }
+    g.restore();
+  } else if (e.type === "crack") {
+    const grow = fxEase(p / 0.22), a = fade(0.72, 1), rays = 9;
+    g.lineCap = "round"; g.lineJoin = "round";
+    const lines = [];
+    for (let k = 0; k < rays; k++) {
+      let ang = (k / rays) * TAU + (r() - 0.5) * 0.5, x = cx, y = cy; const pts = [[x, y]];
+      for (let s = 0; s < 7; s++) {
+        ang += (r() - 0.5) * 0.7; const l = m * (0.025 + r() * 0.04) * pw; x += Math.cos(ang) * l; y += Math.sin(ang) * l; pts.push([x, y]);
+        if (s === 2 || s === 4) { const b = ang + (r() < 0.5 ? -1 : 1) * (0.6 + r() * 0.5), bl = m * 0.05 * pw; lines.push([[x, y], [x + Math.cos(b) * bl * 0.5, y + Math.sin(b) * bl * 0.5], [x + Math.cos(b + 0.3) * bl, y + Math.sin(b + 0.3) * bl]]); }
+      }
+      lines.push(pts);
+    }
+    for (const [pass, wd, st] of [[0, 5, `rgba(0,0,0,${0.55 * a})`], [1, 1.8, `rgba(255,255,255,${a})`]]) {
+      g.globalCompositeOperation = pass ? "lighter" : "source-over"; g.strokeStyle = st; g.lineWidth = wd;
+      for (const pts of lines) {
+        const upto = grow * (pts.length - 1);
+        g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) {
+          if (i - 1 >= upto) break;
+          const f = Math.min(1, upto - (i - 1));
+          g.lineTo(pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f);
+        }
+        g.stroke();
+      }
+    }
+  } else if (e.type === "chain") {
+    const n = clamp(e.n || 4, 2, 6), dur = e.dur || FX2.chain.dur;
+    for (let i = 0; i < n; i++) {
+      const sp = (p * dur - i * 0.2) / 1.2;
+      if (sp <= 0 || sp >= 1) continue;
+      fxDrawOne(g, W, H, { type: "explosion", x: cx / W + (r() - 0.5) * 0.3, y: cy / H + (r() - 0.5) * 0.3 * (W / H), seed: e.seed + i * 17, scale: 0.5 }, sp);
+    }
+  } else if (e.type === "tracer") {
+    const c = col || [255, 235, 160], ang = e.angle != null ? e.angle : 0;
+    const bx = e.x2 != null ? e.x2 * W : cx + Math.cos(ang) * m * 0.8, by = e.y2 != null ? e.y2 * H : cy + Math.sin(ang) * m * 0.8, n = clamp(e.n || 3, 1, 6);
+    g.lineCap = "round";
+    for (let i = 0; i < n; i++) {
+      const spread = (r() - 0.5) * m * 0.012, q = clamp((p - i * 0.12) / 0.5, 0, 1);
+      if (q <= 0) continue;
+      const nx = -(by - cy), ny = bx - cx, nl = Math.hypot(nx, ny) || 1, ox = nx / nl * spread, oy = ny / nl * spread;
+      const hx = cx + (bx - cx) * q + ox, hy = cy + (by - cy) * q + oy, tq = Math.max(0, q - 0.22), tx = cx + (bx - cx) * tq + ox, ty = cy + (by - cy) * tq + oy, a = q < 1 ? 1 : fade(0.7, 1);
+      const gr = g.createLinearGradient(tx, ty, hx, hy);
+      gr.addColorStop(0, `rgba(${c[0]},${c[1]},${c[2]},0)`); gr.addColorStop(1, `rgba(255,255,255,${a})`);
+      g.strokeStyle = gr; g.lineWidth = Math.max(1.5, m * 0.004); g.shadowColor = `rgb(${c[0]},${c[1]},${c[2]})`; g.shadowBlur = m * 0.012;
+      g.beginPath(); g.moveTo(tx, ty); g.lineTo(hx, hy); g.stroke();
+      if (q >= 1) {
+        const sa = fade(0.55 + i * 0.1, 1), rr = m * 0.03 * (1 + (p - 0.5) * 2), gg = g.createRadialGradient(bx + ox, by + oy, 0, bx + ox, by + oy, rr);
+        gg.addColorStop(0, `rgba(255,255,255,${sa})`); gg.addColorStop(1, `rgba(${c[0]},${c[1]},${c[2]},0)`);
+        g.fillStyle = gg; g.beginPath(); g.arc(bx + ox, by + oy, rr, 0, TAU); g.fill();
+      }
+    }
+  } else if (e.type === "shield") {
+    const c = col || [110, 220, 255], R = m * 0.30 * pw * (0.85 + 0.15 * fxEase(p / 0.3)), a = fxSmooth(0, 0.1, p) * fade(0.6, 1), s = m * 0.036, wave = R * 1.1 * fxEase(p / 0.7);
+    g.save(); g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.clip();
+    const gr = g.createRadialGradient(cx, cy, R * 0.3, cx, cy, R);
+    gr.addColorStop(0, `rgba(${c[0]},${c[1]},${c[2]},0)`); gr.addColorStop(1, `rgba(${c[0]},${c[1]},${c[2]},${0.28 * a})`);
+    g.fillStyle = gr; g.fillRect(cx - R, cy - R, R * 2, R * 2);
+    g.lineWidth = Math.max(1, s * 0.07);
+    const hh = s * Math.sqrt(3);
+    for (let row = -Math.ceil(R / hh) - 1; row <= Math.ceil(R / hh) + 1; row++) {
+      for (let colI = -Math.ceil(R / (s * 1.5)) - 1; colI <= Math.ceil(R / (s * 1.5)) + 1; colI++) {
+        const hx = cx + colI * s * 1.5, hy = cy + row * hh + (colI & 1 ? hh / 2 : 0), d = Math.hypot(hx - cx, hy - cy);
+        if (d > R + s) continue;
+        const al = a * (0.12 + 0.88 * Math.exp(-Math.pow((d - wave) / (s * 2.2), 2)));
+        g.strokeStyle = `rgba(${c[0]},${c[1]},${c[2]},${al})`; g.beginPath();
+        for (let k = 0; k < 6; k++) { const aa = k * TAU / 6; g.lineTo(hx + Math.cos(aa) * s * 0.92, hy + Math.sin(aa) * s * 0.92); }
+        g.closePath(); g.stroke();
+      }
+    }
+    g.restore();
+    g.strokeStyle = `rgba(255,255,255,${a * 0.9})`; g.lineWidth = Math.max(1.5, m * 0.004); g.shadowColor = `rgb(${c[0]},${c[1]},${c[2]})`; g.shadowBlur = m * 0.015;
+    g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.stroke();
+  } else if (e.type === "lightning") {
+    const c = col || [170, 200, 255], on = p < 0.85 && Math.sin(p * 46) > -0.25, a = fade(0.6, 1);
+    if (on) {
+      const top = e.y2 != null ? e.y2 * H : -m * 0.05, tx = (e.x2 != null ? e.x2 : (e.x != null ? e.x : 0.5)) * W;
+      const rr = fxRnd(e.seed + Math.floor(p * 9)), main = fxBolt(rr, tx, top, cx, cy, 0.32), all = [main];
+      for (let i = 0; i < 3; i++) { const k = main[Math.floor(rr() * (main.length - 8)) + 4]; all.push(fxBolt(rr, k[0], k[1], k[0] + (rr() - 0.5) * m * 0.3, k[1] + m * (0.08 + rr() * 0.15), 0.3)); }
+      g.lineJoin = "round"; g.lineCap = "round";
+      for (const [wd, st] of [[m * 0.018, `rgba(${c[0]},${c[1]},${c[2]},${0.3 * a})`], [m * 0.006, `rgba(${c[0]},${c[1]},${c[2]},${0.9 * a})`], [m * 0.0022, `rgba(255,255,255,${a})`]]) {
+        g.strokeStyle = st; g.lineWidth = wd;
+        all.forEach((pts, bi) => { g.beginPath(); pts.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.lineWidth = bi ? wd * 0.5 : wd; g.stroke(); });
+      }
+    }
+  } else if (e.type === "flame") {
+    fxFlame(g, cx, cy, m * 0.12 * pw, m * 0.35 * pw, p, e.seed, fxSmooth(0, 0.15, p) * fade(0.75, 1));
+  } else if (e.type === "onomato" || e.type === "banner") {
+    g.globalCompositeOperation = "source-over";
+    const txt = String(e.text || (e.type === "banner" ? "必殺" : "ドン！")), c = col || (e.type === "banner" ? [255, 215, 90] : [255, 70, 60]);
+    const fam = '"Noto Sans CJK TC","Microsoft JhengHei","PingFang TC","Yu Gothic",sans-serif';
+    if (e.type === "onomato") {
+      const pop = p < 0.12 ? fxEase(p / 0.12) * 1.28 : (p < 0.3 ? 1.28 - 0.28 * fxEase((p - 0.12) / 0.18) : 1 + (p - 0.3) * 0.08), a = fxSmooth(0, 0.06, p) * fade(0.7, 1);
+      const size = m * 0.12 * pw * pop, jit = p < 0.25 ? (r() - 0.5) * m * 0.006 : 0;
+      g.save(); g.translate(cx + jit, cy + jit); g.rotate(e.angle != null ? e.angle : -0.12); g.globalAlpha = a;
+      g.font = `900 ${size}px ${fam}`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+      g.strokeStyle = `rgb(${c[0]},${c[1]},${c[2]})`; g.lineWidth = size * 0.28; g.strokeText(txt, 0, 0);
+      g.strokeStyle = "#000"; g.lineWidth = size * 0.15; g.strokeText(txt, 0, 0);
+      const gr = g.createLinearGradient(0, -size / 2, 0, size / 2); gr.addColorStop(0, "#fff"); gr.addColorStop(1, "#ffe9a8");
+      g.fillStyle = gr; g.fillText(txt, 0, 0); g.restore();
+    } else {
+      const bh = m * 0.11 * pw, yy = (e.y != null ? e.y : 0.42) * H, inn = fxEase(p / 0.16), out = fxSmooth(0.82, 1, p), off = (-(1 - inn) * W + out * W) * (e.dir === "right" ? -1 : 1);
+      g.save(); g.translate(off, 0);
+      const sk = bh * 0.35;
+      g.beginPath(); g.moveTo(-sk, yy - bh / 2); g.lineTo(W + sk, yy - bh / 2); g.lineTo(W - sk, yy + bh / 2); g.lineTo(-sk * 2, yy + bh / 2); g.closePath();
+      g.fillStyle = "rgba(8,8,14,0.82)"; g.fill();
+      g.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; g.fillRect(0, yy - bh / 2, W, Math.max(2, bh * 0.05)); g.fillRect(0, yy + bh / 2 - Math.max(2, bh * 0.05), W, Math.max(2, bh * 0.05));
+      let fs = bh * 0.62; g.font = `900 italic ${fs}px ${fam}`; const tw = g.measureText(txt).width; if (tw > W * 0.8) { fs *= W * 0.8 / tw; g.font = `900 italic ${fs}px ${fam}`; }
+      g.textAlign = "center"; g.textBaseline = "middle"; g.shadowColor = `rgb(${c[0]},${c[1]},${c[2]})`; g.shadowBlur = bh * 0.25; g.fillStyle = "#fff";
+      g.fillText(txt, W / 2 + (p - 0.5) * W * 0.04, yy); g.restore();
+    }
+  } else if (e.type === "impactframe") {
+    const ph = Math.min(2, Math.floor(p * 3)), spikes = 56;
+    g.globalCompositeOperation = "source-over";
+    if (ph === 1) { g.fillStyle = "rgba(0,0,0,0.55)"; g.fillRect(0, 0, W, H); }
+    g.fillStyle = ph === 2 ? "#000" : "#fff"; g.globalAlpha = 0.95;
+    for (let i = 0; i < spikes; i++) {
+      const a0 = (i / spikes) * TAU + (r() - 0.5) * 0.08, w = (0.012 + r() * 0.04) * (ph === 1 ? 1.6 : 1), r0 = m * (0.06 + r() * 0.1), r1 = m * (0.7 + r() * 0.5);
+      g.beginPath(); g.moveTo(cx + Math.cos(a0 - w) * r1, cy + Math.sin(a0 - w) * r1); g.lineTo(cx + Math.cos(a0) * r0, cy + Math.sin(a0) * r0); g.lineTo(cx + Math.cos(a0 + w) * r1, cy + Math.sin(a0 + w) * r1); g.closePath(); g.fill();
+    }
+  } else if (e.type === "vignette") {
+    const env = fxSmooth(0, 0.2, p) * fade(0.7, 1); g.globalCompositeOperation = "source-over";
+    const gr = g.createRadialGradient(W / 2, H / 2, m * 0.25, W / 2, H / 2, m * 0.8); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, `rgba(0,0,0,${0.78 * env * pw})`);
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  } else if (e.type === "letterbox") {
+    const env = fxSmooth(0, 0.14, p) * fade(0.86, 1), bh = H * 0.11 * env; g.globalCompositeOperation = "source-over"; g.fillStyle = "#000";
+    g.fillRect(0, 0, W, bh); g.fillRect(0, H - bh, W, bh);
+  } else if (e.type === "focus") {
+    const env = fxSmooth(0, 0.18, p) * fade(0.75, 1), fxp = e.x != null ? cx : W / 2, fyp = e.y != null ? cy : H * 0.45; g.globalCompositeOperation = "source-over";
+    const gr = g.createRadialGradient(fxp, fyp, m * 0.1, fxp, fyp, m * 0.55); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, `rgba(0,0,0,${0.72 * env * pw})`);
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  } else if (e.type === "zoompunch" || e.type === "hitstop" || e.type === "mono" || e.type === "tilt") {
+    /* 只改畫面（縮放／凍結／濾鏡），不畫疊層 */
+  } else return false;
+  return true;
+}
+
+function fxRegion(g, W, H, e, p) {
+  const b = e.box || [0.45, 0.45, 0.55, 0.55], col = e.color || [90, 255, 220];
+  const [x0, y0] = imgToScreen(b[0], b[1]), [x1, y1] = imgToScreen(b[2], b[3]);
+  const cx = (x0 + x1) / 2 * W, cy = (y0 + y1) / 2 * H, rx = Math.max(4, Math.abs(x1 - x0) / 2 * W), ry = Math.max(4, Math.abs(y1 - y0) / 2 * H);
+  const R = Math.max(rx, ry), fade = fxSmooth(0, 0.12, p) * (1 - fxSmooth(0.75, 1, p));
+  if (e.type === "snuff" || e.type === "frost" || e.type === "burn" || e.type === "aura") { fxState(g, W, H, e, p, cx, cy, rx, ry, R, col); return; }
+  let a;
+  if (e.type === "glow") a = fade * (0.55 + 0.45 * Math.sin(p * TAU * (e.pulses || 3)));
+  else if (e.type === "flare") a = (1 - fxEase(p)) * 1.2;
+  else a = fade * 0.55;
+  a = clamp(a, 0, 1);
+  g.save(); g.globalCompositeOperation = "lighter";
+  g.translate(cx, cy); g.scale(rx / R, ry / R);
+  const k = e.type === "tint" ? 1.0 : (e.type === "flare" ? 2.6 : 1.9);
+  const grad = g.createRadialGradient(0, 0, 0, 0, 0, R * k);
+  grad.addColorStop(0, `rgba(${col[0]},${col[1]},${col[2]},${a})`);
+  grad.addColorStop(e.type === "tint" ? 0.8 : 0.35, `rgba(${col[0]},${col[1]},${col[2]},${a * 0.55})`);
+  grad.addColorStop(1, `rgba(${col[0]},${col[1]},${col[2]},0)`);
+  g.fillStyle = grad; g.beginPath(); g.arc(0, 0, R * k, 0, TAU); g.fill();
+  if (e.type === "flare") {   // 十字星芒
+    g.strokeStyle = `rgba(255,255,255,${a})`; g.lineWidth = Math.max(1.5, R * 0.05); g.lineCap = "round";
+    g.beginPath(); g.moveTo(-R * 3, 0); g.lineTo(R * 3, 0); g.moveTo(0, -R * 3); g.lineTo(0, R * 3); g.stroke();
+  }
+  g.restore();
+}
+function fxDrawOne(g, W, H, e, p) {
+  if (e.type === "glow" || e.type === "flare" || e.type === "tint" || e.type === "snuff" || e.type === "frost" || e.type === "burn" || e.type === "aura") { fxRegion(g, W, H, e, p); return; }
+  if (FX_PRE.has(e.type)) { fxPre(g, W, H, e, p); return; }
+  const m = Math.max(W, H), r = fxRnd(e.seed);
+  let cx, cy;
+  if (e.ax != null && e.ay != null) {
+    const [sx, sy] = imgToScreen(e.ax, e.ay);
+    cx = sx * W; cy = sy * H;
+  } else {
+    cx = (e.x != null ? e.x : 0.5) * W; cy = (e.y != null ? e.y : 0.5) * H;
+  }
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  if (fxDrawAdv(g, W, H, e, p, cx, cy, m, r)) { g.restore(); return; }
+  if (e.type === "slash") {
+    const ang = (e.angle != null ? e.angle : -0.55 + (r() - 0.5) * 0.5);
+    const len = m * 1.25, dx = Math.cos(ang), dy = Math.sin(ang);
+    const sx = cx - dx * len / 2, sy = cy - dy * len / 2;
+    const h1 = fxEase(p / 0.30), h0 = clamp((p - 0.12) * 1.7, 0, h1);
+    const col = e.color || [150, 225, 255];
+    const alpha = 1 - fxSmooth(0.35, 1.0, p);
+    const mw = m * 0.045;
+    for (const pass of [0, 1]) {
+      const wScale = pass ? 0.38 : 1;
+      const pts1 = [], pts2 = [];
+      const N = 28;
+      for (let i = 0; i <= N; i++) {
+        const u = h0 + (h1 - h0) * i / N;
+        const w = mw * wScale * Math.pow(Math.sin(Math.PI * clamp(u, 0, 1)), 0.8);
+        const bow = Math.sin(Math.PI * u) * m * 0.05;
+        const px = sx + dx * len * u - dy * bow, py = sy + dy * len * u + dx * bow;
+        pts1.push([px - dy * w, py + dx * w]); pts2.push([px + dy * w, py - dx * w]);
+      }
+      g.beginPath();
+      pts1.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])));
+      pts2.reverse().forEach((q) => g.lineTo(q[0], q[1]));
+      g.closePath();
+      g.fillStyle = pass ? `rgba(255,255,255,${0.95 * alpha})` : `rgba(${col[0]},${col[1]},${col[2]},${0.75 * alpha})`;
+      g.shadowColor = `rgba(${col[0]},${col[1]},${col[2]},${alpha})`; g.shadowBlur = m * 0.02;
+      g.fill();
+    }
+  } else if (e.type === "muzzle") {
+    const a = 1 - fxSmooth(0.0, 1.0, p), R = m * (0.05 + 0.05 * fxEase(p / 0.4)) * (e.scale || 1);
+    const ang = e.angle != null ? e.angle : 0;
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, R * 1.6);
+    gr.addColorStop(0, `rgba(255,255,230,${a})`); gr.addColorStop(0.35, `rgba(255,200,90,${0.8 * a})`); gr.addColorStop(1, "rgba(255,120,20,0)");
+    g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, R * 1.6, 0, TAU); g.fill();
+    g.beginPath();
+    const spikes = 8;
+    for (let i = 0; i < spikes * 2; i++) {
+      const aa = ang + (i / (spikes * 2)) * TAU, rr = (i % 2 ? R * 0.35 : R * (1.2 + r() * 1.3));
+      g.lineTo(cx + Math.cos(aa) * rr, cy + Math.sin(aa) * rr);
+    }
+    g.closePath(); g.fillStyle = `rgba(255,235,170,${0.9 * a})`; g.fill();
+  } else if (e.type === "impact") {
+    const a = 1 - fxSmooth(0.15, 1.0, p), rad = m * 0.38 * fxEase(p / 0.7);
+    g.strokeStyle = `rgba(255,255,255,${a})`; g.lineWidth = m * 0.02 * (1 - p) + 1;
+    g.beginPath(); g.arc(cx, cy, rad, 0, TAU); g.stroke();
+    g.strokeStyle = `rgba(255,190,110,${0.7 * a})`; g.lineWidth = m * 0.008 + 1;
+    g.beginPath(); g.arc(cx, cy, rad * 0.72, 0, TAU); g.stroke();
+    for (let i = 0; i < 14; i++) {
+      const aa = r() * TAU, r0 = rad * (0.2 + r() * 0.4), r1 = rad * (0.7 + r() * 0.7);
+      g.strokeStyle = `rgba(255,240,210,${a * 0.9})`; g.lineWidth = 1.5 + r() * 3;
+      g.beginPath(); g.moveTo(cx + Math.cos(aa) * r0, cy + Math.sin(aa) * r0); g.lineTo(cx + Math.cos(aa) * r1, cy + Math.sin(aa) * r1); g.stroke();
+    }
+  } else if (e.type === "explosion") {
+    const R = m * 0.62 * (e.scale || 1) * fxEase(p / 0.55), a = 1 - fxSmooth(0.35, 1.0, p);
+    let gr = g.createRadialGradient(cx, cy, 0, cx, cy, R);
+    gr.addColorStop(0, `rgba(255,255,240,${a})`); gr.addColorStop(0.25, `rgba(255,210,100,${0.9 * a})`);
+    gr.addColorStop(0.6, `rgba(255,100,30,${0.6 * a})`); gr.addColorStop(1, "rgba(120,20,0,0)");
+    g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill();
+    for (let i = 0; i < 28; i++) {
+      const aa = r() * TAU, d0 = R * (0.3 + r() * 0.3), d1 = R * (0.8 + r() * 0.9) * fxEase(p / 0.8);
+      g.strokeStyle = `rgba(255,${150 + Math.floor(r() * 90)},60,${a})`; g.lineWidth = 1 + r() * 3.5;
+      g.beginPath(); g.moveTo(cx + Math.cos(aa) * d0, cy + Math.sin(aa) * d0); g.lineTo(cx + Math.cos(aa) * d1, cy + Math.sin(aa) * d1); g.stroke();
+    }
+  } else if (e.type === "speedlines") {
+    const a = fxSmooth(0, 0.15, p) * (1 - fxSmooth(0.7, 1, p));
+    for (let i = 0; i < 70; i++) {
+      const aa = r() * TAU, r0 = m * (0.28 + r() * 0.25), r1 = m * (0.7 + r() * 0.5), fl = 0.5 + 0.5 * Math.sin(p * 40 + i);
+      g.strokeStyle = `rgba(255,255,255,${a * 0.55 * fl})`; g.lineWidth = 1 + r() * 2.5;
+      g.beginPath(); g.moveTo(cx + Math.cos(aa) * r0, cy + Math.sin(aa) * r0); g.lineTo(cx + Math.cos(aa) * r1, cy + Math.sin(aa) * r1); g.stroke();
+    }
+  } else if (e.type === "lockon") {
+    const col = e.color || [90, 255, 190], a = fxSmooth(0, 0.12, p) * (1 - fxSmooth(0.8, 1, p));
+    const R = m * (0.05 + 0.20 * (1 - fxEase(p / 0.45))), rot = p * 2.2;
+    g.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${a})`; g.fillStyle = g.strokeStyle; g.lineWidth = Math.max(2, m * 0.003);
+    g.shadowColor = g.strokeStyle; g.shadowBlur = m * 0.01;
+    g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.stroke();
+    for (let i = 0; i < 4; i++) {
+      const aa = rot + i * TAU / 4;
+      g.beginPath(); g.arc(cx, cy, R * 1.35, aa - 0.28, aa + 0.28); g.stroke();
+    }
+    g.beginPath(); g.moveTo(cx - R * 2, cy); g.lineTo(cx - R * 0.5, cy); g.moveTo(cx + R * 0.5, cy); g.lineTo(cx + R * 2, cy);
+    g.moveTo(cx, cy - R * 2); g.lineTo(cx, cy - R * 0.5); g.moveTo(cx, cy + R * 0.5); g.lineTo(cx, cy + R * 2); g.stroke();
+    g.font = `600 ${Math.round(m * 0.016)}px ui-monospace,Consolas,monospace`;
+    g.fillText(e.label || (p > 0.45 ? "LOCK ON" : "TRACKING…"), cx + R * 1.6, cy - R * 1.5);
+  } else if (e.type === "beam") {
+    const ang = e.angle != null ? e.angle : 0, col = e.color || [120, 220, 255];
+    const dx = Math.cos(ang), dy = Math.sin(ang), len = m * 1.4;
+    const grow = fxEase(p / 0.25), a = 1 - fxSmooth(0.55, 1.0, p), w = m * 0.05 * (0.6 + 0.4 * Math.sin(p * 60)) * a;
+    const ex = cx + dx * len * grow, ey = cy + dy * len * grow;
+    g.lineCap = "round";
+    for (const [lw, c] of [[w * 2.6, `rgba(${col[0]},${col[1]},${col[2]},${0.35 * a})`], [w * 1.2, `rgba(${col[0]},${col[1]},${col[2]},${0.8 * a})`], [w * 0.45, `rgba(255,255,255,${a})`]]) {
+      g.strokeStyle = c; g.lineWidth = Math.max(1, lw);
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(ex, ey); g.stroke();
+    }
+  } else if (e.type === "blush") {
+    // 預設走 WebGL mainFS 的「膚色感應柔霧泛紅」（不貼硬橢圓，側臉／俯仰角皆自然貼皮）；僅明確指定 style:"lines" 時畫漫畫斜線
+    if (e.style !== "lines") { g.restore(); return; }
+    const lv = clamp(e.level != null ? Number(e.level) : 2, 1, 3);
+    const env = fxSmooth(0, 0.14, p) * (1 - fxSmooth(0.82, 1.0, p));
+    const a = (0.28 + 0.16 * lv) * env;
+    const fb = d0.face_box;
+    let baseRad = m * (e.radius || 0.055);
+    if (!e.radius && Array.isArray(fb) && fb.length >= 4) {
+      const fw = Math.max(0.04, Number(fb[2]) - Number(fb[0]));
+      baseRad = clamp(fw * W * (frameXform.zoom || 1) / Math.max(0.2, cover[0]) * 0.22, m * 0.018, m * 0.16);
+    }
+    const rad = baseRad * (0.9 + 0.12 * lv) * (state.fxScale || 1);
+    const sep = rad * 1.45;
+    for (const s of [-1, 1]) {
+      const bx = cx + s * sep * 0.55, by = cy;
+      const gr = g.createRadialGradient(bx, by, 0, bx, by, rad);
+      gr.addColorStop(0, `rgba(255,98,132,${a})`);
+      gr.addColorStop(0.55, `rgba(255,118,148,${a * 0.55})`);
+      gr.addColorStop(1, "rgba(255,118,148,0)");
+      g.fillStyle = gr;
+      g.beginPath(); g.ellipse(bx, by, rad * 1.15, rad * 0.72, 0, 0, TAU); g.fill();
+      if (lv >= 2) {
+        g.strokeStyle = `rgba(245,78,118,${a * 0.65})`;
+        g.lineWidth = Math.max(1.2, m * 0.0022);
+        for (let k = -1; k <= 1; k++) {
+          const hx = bx + k * rad * 0.28;
+          g.beginPath(); g.moveTo(hx - rad * 0.14, by + rad * 0.22); g.lineTo(hx + rad * 0.14, by - rad * 0.22); g.stroke();
+        }
+      }
+    }
+  } else if (e.type === "emote") {
+    const kind = e.kind || "!";
+    const pop = fxEase(Math.min(1, p / 0.18));
+    const a = 1 - fxSmooth(0.72, 1.0, p);
+    const sc = (0.6 + 0.45 * pop) * (1 + 0.06 * Math.sin(p * 18));
+    const sz = m * 0.055 * sc;
+    g.translate(cx, cy - m * 0.02 * pop);
+    g.globalAlpha = a;
+    if (kind === "sweat") {
+      const dy = p * m * 0.035;
+      g.fillStyle = "rgba(185,232,255,0.92)"; g.strokeStyle = "rgba(55,120,175,0.9)"; g.lineWidth = Math.max(1.5, m * 0.003);
+      g.beginPath(); g.moveTo(0, dy - sz * 0.85); g.quadraticCurveTo(sz * 0.55, dy + sz * 0.1, 0, dy + sz * 0.55); g.quadraticCurveTo(-sz * 0.55, dy + sz * 0.1, 0, dy - sz * 0.85); g.fill(); g.stroke();
+    } else if (kind === "anger") {
+      g.strokeStyle = "rgba(255,68,78,0.95)"; g.lineWidth = Math.max(2, m * 0.005); g.lineCap = "round";
+      for (let i = 0; i < 4; i++) {
+        const aa = i * Math.PI / 2 + 0.4;
+        g.save(); g.rotate(aa);
+        g.beginPath(); g.arc(sz * 0.45, sz * 0.45, sz * 0.35, Math.PI, Math.PI * 1.5); g.stroke();
+        g.restore();
+      }
+    } else if (kind === "sparkle") {
+      g.fillStyle = "rgba(255,244,165,0.95)";
+      g.beginPath();
+      for (let i = 0; i < 8; i++) { const rr = i % 2 === 0 ? sz * 0.9 : sz * 0.24, aa = i * Math.PI / 4; g[i ? "lineTo" : "moveTo"](Math.cos(aa) * rr, Math.sin(aa) * rr); }
+      g.closePath(); g.fill();
+    } else if (kind === "gloom") {
+      g.strokeStyle = "rgba(42,48,74,0.85)"; g.lineWidth = Math.max(2, m * 0.004);
+      for (let i = -2; i <= 2; i++) { g.beginPath(); g.moveTo(i * sz * 0.28, -sz * 0.6); g.lineTo(i * sz * 0.28, sz * (0.4 + 0.4 * p)); g.stroke(); }
+    } else {
+      g.font = `800 ${Math.round(sz * 1.4)}px system-ui,"Noto Sans TC",sans-serif`;
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.lineWidth = Math.max(3, sz * 0.14); g.strokeStyle = "rgba(20,16,28,0.9)"; g.fillStyle = kind === "?" ? "#7bd8ff" : "#ffe066";
+      g.strokeText(kind, 0, 0); g.fillText(kind, 0, 0);
+    }
+  } else if (e.type === "heartbeat") {
+    const b1 = Math.exp(-Math.pow((p - 0.14) / 0.07, 2));
+    const b2 = Math.exp(-Math.pow((p - 0.36) / 0.09, 2)) * 0.78;
+    const pulse = b1 + b2;
+    if (pulse > 0.01) {
+      const gr = g.createRadialGradient(W * 0.5, H * 0.5, m * 0.25, W * 0.5, H * 0.5, m * 0.85);
+      gr.addColorStop(0, "rgba(255,90,130,0)");
+      gr.addColorStop(1, `rgba(225,52,96,${0.42 * pulse})`);
+      g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    }
+  } else if (e.type === "splash") {
+    // 日系動漫黏稠白濁液體飛濺：彎曲主射流弧線（帶淡灰藍陰影描邊＋乳白本體＋鏡面高光）＋水滴形飛沫與重力拋物線
+    const rng = fxRnd(e.seed), ang0 = e.angle != null ? e.angle : -1.2;
+    const a = 1 - fxSmooth(0.62, 1.0, p);
+    const grav = m * 0.28;
+    const drawTeardrop = (px, py, r, heading, stretch, alpha) => {
+      g.save();
+      g.translate(px, py);
+      g.rotate(heading);
+      const headR = r, tailL = r * stretch;
+      // 柔和半透明冷灰陰影輪廓（讓白濁液體在亮膚色上也能清楚立體）
+      g.beginPath();
+      g.arc(0, 0, headR, -Math.PI * 0.55, Math.PI * 0.55, false);
+      g.quadraticCurveTo(-tailL * 0.45, headR * 0.55, -tailL, 0);
+      g.quadraticCurveTo(-tailL * 0.45, -headR * 0.55, headR * Math.cos(-Math.PI * 0.55), headR * Math.sin(-Math.PI * 0.55));
+      g.closePath();
+      g.fillStyle = `rgba(246,248,255,${0.92 * alpha})`;
+      g.fill();
+      g.lineWidth = Math.max(1.2, r * 0.24);
+      g.strokeStyle = `rgba(145,155,182,${0.48 * alpha})`;
+      g.stroke();
+      // 濕潤鏡面高光點
+      g.fillStyle = `rgba(255,255,255,${0.98 * alpha})`;
+      g.beginPath();
+      g.ellipse(headR * 0.22, -headR * 0.28, headR * 0.36, headR * 0.18, -0.35, 0, TAU);
+      g.fill();
+      g.restore();
+    };
+    // 1. 3 條主射流弧線（粗→細拉絲＋分段收尾）
+    const streams = 3;
+    for (let s = 0; s < streams; s++) {
+      const sp = (s - 1) * 0.26 + (rng() - 0.5) * 0.14;
+      const spd = m * (0.34 + rng() * 0.18);
+      const vx = Math.cos(ang0 + sp) * spd, vy = Math.sin(ang0 + sp) * spd;
+      const tHead = Math.min(1, p * (1.25 - s * 0.08));
+      const tTail = Math.max(0, tHead - 0.42);
+      if (tHead <= tTail + 0.01) continue;
+      const segs = 10, pts = [];
+      for (let k = 0; k <= segs; k++) {
+        const tk = lerp(tTail, tHead, k / segs);
+        pts.push([cx + vx * tk, cy + vy * tk + grav * tk * tk]);
+      }
+      const baseW = m * (0.013 + rng() * 0.006) * (1 - p * 0.35);
+      // 描邊層
+      g.lineCap = "round"; g.lineJoin = "round";
+      for (let k = 0; k < segs; k++) {
+        const frac = (k + 0.5) / segs;
+        const bulge = Math.sin(frac * Math.PI) * 0.85 + 0.15;
+        const w = Math.max(1.5, baseW * bulge);
+        g.strokeStyle = `rgba(138,148,176,${0.42 * a})`;
+        g.lineWidth = w + Math.max(2.2, m * 0.0032);
+        g.beginPath(); g.moveTo(pts[k][0], pts[k][1]); g.lineTo(pts[k + 1][0], pts[k + 1][1]); g.stroke();
+      }
+      // 乳白主體層
+      for (let k = 0; k < segs; k++) {
+        const frac = (k + 0.5) / segs;
+        const bulge = Math.sin(frac * Math.PI) * 0.85 + 0.15;
+        const w = Math.max(1.2, baseW * bulge);
+        g.strokeStyle = `rgba(248,250,255,${0.94 * a})`;
+        g.lineWidth = w;
+        g.beginPath(); g.moveTo(pts[k][0], pts[k][1]); g.lineTo(pts[k + 1][0], pts[k + 1][1]); g.stroke();
+      }
+      // 亮白濕潤高光線
+      g.strokeStyle = `rgba(255,255,255,${0.95 * a})`;
+      g.lineWidth = Math.max(1.0, baseW * 0.24);
+      g.beginPath();
+      for (let k = 2; k <= segs - 1; k++) g[k === 2 ? "moveTo" : "lineTo"](pts[k][0] - baseW * 0.12, pts[k][1] - baseW * 0.14);
+      g.stroke();
+      // 射流前端飽滿液滴
+      const h0 = pts[segs - 1], h1 = pts[segs];
+      drawTeardrop(h1[0], h1[1], baseW * 0.72, Math.atan2(h1[1] - h0[1], h1[0] - h0[0]), 2.6, a);
+    }
+    // 2. 飛散水滴與小液珠（大中小混合，沿切線方向拉長）
+    const cnt = e.n || 20;
+    for (let i = 0; i < cnt; i++) {
+      const sp = (rng() - 0.5) * 1.15;
+      const spd = m * (0.14 + rng() * 0.42);
+      const delay = rng() * 0.18;
+      const tp = Math.max(0, p - delay);
+      if (tp <= 0) continue;
+      const vx = Math.cos(ang0 + sp) * spd, vy = Math.sin(ang0 + sp) * spd;
+      const px = cx + vx * tp;
+      const py = cy + vy * tp + grav * tp * tp;
+      const heading = Math.atan2(vy + 2 * grav * tp, vx);
+      const r = m * (0.0035 + Math.pow(rng(), 2) * 0.0095) * (1 - tp * 0.28);
+      drawTeardrop(px, py, r, heading, 1.9 + rng() * 1.4, a * (0.75 + rng() * 0.25));
+    }
+  }
+  g.restore();
+}
+/* ================= 主體位移（背景不動，主體／武器／對手單獨移動、換姿勢；動作戲用） =================
+   manifest.subject.actors：每個演員一組去背圖（可多張姿勢）＋補好的背景。劇本 step.move／step.pose 控制主體 main，
+   step.moves／step.poses 控制其他演員（weapon 跟著 main 一起動，再加上自己的擺動；foe 獨立）。 */
+const SUBJ = CFG.subject || null;
+const ACTORS = {};
+if (SUBJ) for (const a of SUBJ.actors) ACTORS[a.id] = Object.assign({ pose: a.default, prev: "", fade: 1, x: 0, y: 0, rot: 0, s: 1, anim: null, trail: [], imgs: {} }, a);
+const MOVES = {   // keys：[t 0..1, dx, dy（占圖寬高的比例）, rot（度）, s（縮放）]；dir=-1 左右鏡像
+  lunge:      { dur: 0.45, keys: [[0.0, 0, 0, 0, 1], [0.35, 0.14, 0, 0, 1.06], [1.0, 0.11, 0, 0, 1.04]] },
+  recoil:     { dur: 0.55, keys: [[0.0, 0, 0, 0, 1], [0.18, -0.05, 0, -2, 0.98], [1.0, 0, 0, 0, 1]] },
+  retreat:    { dur: 0.7,  keys: [[0.0, 0, 0, 0, 1], [1.0, -0.12, 0, 0, 0.97]] },
+  slash_down: { dur: 0.5,  keys: [[0.0, 0, 0, 0, 1], [0.2, -0.015, -0.015, -5, 1.01], [0.45, 0.06, 0.02, 9, 1.05], [1.0, 0.03, 0, 3, 1.02]] },
+  slash_up:   { dur: 0.5,  keys: [[0.0, 0, 0, 0, 1], [0.4, 0.03, -0.03, -8, 1.04], [1.0, 0.0, 0, -3, 1.02]] },
+  hit:        { dur: 0.5,  keys: [[0.0, 0, 0, 0, 1], [0.1, -0.04, 0, -3, 1], [0.25, 0.015, 0, 2, 1], [0.4, -0.02, 0, -1, 1], [1.0, 0, 0, 0, 1]] },
+  jump:       { dur: 0.7,  keys: [[0.0, 0, 0, 0, 1], [0.4, 0.02, -0.1, 0, 1.02], [1.0, 0.04, 0, 0, 1]] },
+  raise:      { dur: 0.6,  keys: [[0.0, 0, 0, 0, 1], [1.0, 0, -0.03, -3, 1.02]] },
+  swing_down: { dur: 0.35, keys: [[0.0, 0, 0, -35, 1], [0.5, 0, 0, 35, 1], [1.0, 0, 0, 55, 1]] },     // 武器：舉起 → 劈下（轉軸在握把）
+  swing_up:   { dur: 0.45, keys: [[0.0, 0, 0, 0, 1], [1.0, 0, 0, -40, 1]] },
+  thrust:     { dur: 0.35, keys: [[0.0, 0, 0, 0, 1], [0.4, 0.05, 0, 0, 1.03], [1.0, 0, 0, 0, 1]] },
+  bounce:     { dur: 0.48, keys: [[0.0, 0, 0, 0, 1], [0.35, 0, -0.025, 0, 1.02], [0.7, 0, 0.015, 0, 0.99], [1.0, 0, 0, 0, 1]] },
+  tremble:    { dur: 0.75, keys: [[0.0, 0, 0, 0, 1], [0.15, -0.008, 0.004, -0.8, 1.01], [0.3, 0.008, -0.004, 0.8, 1.01], [0.5, -0.006, 0.003, -0.5, 1.0], [0.75, 0.005, -0.002, 0.4, 1.0], [1.0, 0, 0, 0, 1]] },
+  reset:      { dur: 0.5,  keys: [[0.0, 0, 0, 0, 1], [1.0, 0, 0, 0, 1]] },
+};
+function startMove(m, id) {
+  const a = ACTORS[id || "main"];
+  if (!a || !m) return;
+  const spec = typeof m === "string" ? { preset: m } : m;
+  const base = MOVES[spec.preset] || null;
+  const dir = spec.dir === -1 ? -1 : 1;
+  const cur = [0, a.x, a.y, a.rot, a.s];
+  let keys;
+  if (base) keys = base.keys.map((k, i) => i === 0 ? (spec.preset === "swing_down" ? [0, a.x, a.y, k[3] * dir, 1] : cur) : [k[0], spec.preset === "reset" ? 0 : k[1] * dir, k[2], k[3] * dir, k[4]]);
+  else keys = [cur, [1, (spec.dx || 0) * dir, spec.dy || 0, (spec.rot || 0) * dir, spec.scale || 1]];
+  let dur = Number(spec.dur) || (base ? base.dur : 0.5);
+  if (spec.back) { keys = keys.map((k) => [k[0] * 0.5, k[1], k[2], k[3], k[4]]).concat([[1, 0, 0, 0, 1]]); dur *= 1.6; }
+  a.anim = { t0: performance.now() / 1000, dur, keys };
+}
+function setPose(pid, id) {
+  const a = ACTORS[id || "main"];
+  if (!a || !pid || pid === a.pose || !a.imgs[pid]) return;
+  a.prev = a.pose; a.pose = pid; a.fade = 0;
+}
+function actorStep(a, now) {
+  const an = a.anim;
+  if (an) {
+    const p = clamp((now - an.t0) / an.dur, 0, 1), ks = an.keys;
+    let i = 0; while (i < ks.length - 2 && p > ks[i + 1][0]) i++;
+    const k0 = ks[i], k1 = ks[i + 1];
+    const e = k1[0] === k0[0] ? 1 : clamp((p - k0[0]) / (k1[0] - k0[0]), 0, 1), w = e * e * (3 - 2 * e);
+    a.x = lerp(k0[1], k1[1], w); a.y = lerp(k0[2], k1[2], w); a.rot = lerp(k0[3], k1[3], w); a.s = lerp(k0[4], k1[4], w);
+    if (p >= 1) a.anim = null;
+  }
+  if (a.fade < 1) a.fade = Math.min(1, a.fade + 1 / 14);
+}
+function subjDraw(g, W, H) {
+  if (!SUBJ) return;
+  const now = performance.now() / 1000;
+  for (const id in ACTORS) actorStep(ACTORS[id], now);
+  const tl = imgToScreen(0, 0), br = imgToScreen(1, 1);
+  const x0 = tl[0] * W, y0 = tl[1] * H, w = (br[0] - tl[0]) * W, h = (br[1] - tl[1]) * H;
+  const drawActor = (a, state) => {
+    const parent = a.parent && ACTORS[a.parent];
+    const pv = a.pivot || [0.5, 0.7];
+    const put = (pose, alpha, st) => {
+      const im = a.imgs[pose]; if (!im || alpha <= 0) return;
+      g.save(); g.globalAlpha = alpha;
+      if (parent) {                                   // 先套上父演員（人）的動作，再做自己的擺動
+        const pp = parent.pivot || [0.5, 0.7];
+        g.translate(x0 + pp[0] * w + parent.x * w, y0 + pp[1] * h + parent.y * h); g.rotate(parent.rot * Math.PI / 180); g.scale(parent.s, parent.s);
+        g.translate(-pp[0] * w, -pp[1] * h);
+        g.translate(pv[0] * w + st.x * w, pv[1] * h + st.y * h);
+      } else g.translate(x0 + pv[0] * w + st.x * w, y0 + pv[1] * h + st.y * h);
+      g.rotate(st.rot * Math.PI / 180); g.scale(st.s, st.s);
+      g.drawImage(im, -pv[0] * w, -pv[1] * h, w, h); g.restore();
+    };
+    const cur = { x: a.x, y: a.y, rot: a.rot, s: a.s };
+    const last = a.trail[a.trail.length - 1];
+    const speed = last ? Math.hypot(a.x - last[0], a.y - last[1]) + Math.abs(a.rot - last[2]) * 0.004 : 0;
+    a.trail.push([a.x, a.y, a.rot]); if (a.trail.length > 4) a.trail.shift();
+    if (speed > 0.006 && !parent) {                   // 殘影：移動很快時在後面留淡淡的幾張
+      a.trail.slice(0, -1).forEach((t, i, arr) => put(a.pose, 0.12 + 0.08 * i / Math.max(1, arr.length), { x: t[0], y: t[1], rot: t[2], s: a.s }));
+    }
+    if (a.fade < 1 && a.prev) { put(a.prev, 1 - a.fade, cur); put(a.pose, a.fade, cur); }
+    else put(a.pose, 1, cur);
+  };
+  const order = Object.values(ACTORS).sort((p, q) => (p.z || 0) - (q.z || 0));
+  for (const a of order) drawActor(a);
+}
+/* ================= 音效（WebAudio 合成，不需要任何音檔；點畫面後才會出聲） ================= */
+const SFX = {
+  _ctx: null, muted: false,
+  ctx() { if (!this._ctx) { const C = window.AudioContext || window.webkitAudioContext; if (C) this._ctx = new C(); } return this._ctx; },
+  noise(c, dur) { const b = c.createBuffer(1, Math.max(1, Math.floor(c.sampleRate * dur)), c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; const n = c.createBufferSource(); n.buffer = b; return n; },
+  env(c, node, t, a, peak, dur) { node.gain.setValueAtTime(0.0001, t); node.gain.exponentialRampToValueAtTime(peak, t + a); node.gain.exponentialRampToValueAtTime(0.0001, t + dur); },
+  play(name) {
+    if (this.muted || !name) return;
+    const c = this.ctx(); if (!c) return; if (c.state === "suspended") c.resume();
+    const t = c.currentTime, out = c.createGain(); out.gain.value = 0.6; out.connect(c.destination);
+    const tone = (type, f0, f1, dur, peak, delay = 0) => { const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t + delay); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + delay + dur); this.env(c, g, t + delay, 0.005, peak, dur); o.connect(g); g.connect(out); o.start(t + delay); o.stop(t + delay + dur + 0.02); };
+    const hiss = (dur, lo, hi, peak, delay = 0) => { const n = this.noise(c, dur), f = c.createBiquadFilter(), g = c.createGain(); f.type = "bandpass"; f.frequency.setValueAtTime(lo, t + delay); f.frequency.exponentialRampToValueAtTime(hi, t + delay + dur); f.Q.value = 0.8; this.env(c, g, t + delay, 0.01, peak, dur); n.connect(f); f.connect(g); g.connect(out); n.start(t + delay); };
+    switch (name) {
+      case "slash": hiss(0.28, 1200, 6000, 0.9); tone("sawtooth", 1800, 500, 0.12, 0.12); break;
+      case "clang": tone("square", 2200, 1900, 0.35, 0.25); tone("triangle", 3300, 3100, 0.4, 0.2); hiss(0.08, 3000, 6000, 0.5); break;
+      case "gun": hiss(0.18, 4000, 400, 1.0); tone("square", 160, 40, 0.2, 0.7); break;
+      case "hit": tone("sine", 180, 45, 0.25, 0.9); hiss(0.12, 800, 200, 0.6); break;
+      case "boom": tone("sine", 90, 24, 1.0, 1.0); hiss(0.9, 900, 60, 0.9); break;
+      case "beam": tone("sawtooth", 300, 1400, 0.7, 0.35); hiss(0.7, 500, 3000, 0.4); break;
+      case "whoosh": hiss(0.4, 300, 2500, 0.6); break;
+      case "step": tone("sine", 120, 60, 0.12, 0.5); break;
+      case "heartbeat": tone("sine", 78, 42, 0.14, 0.75, 0); tone("sine", 68, 38, 0.16, 0.55, 0.22); break;
+      case "splash": hiss(0.32, 900, 3800, 0.55); hiss(0.22, 1600, 5200, 0.35, 0.08); break;
+    }
+  },
+};
+const SFX_FROM_FX = { slash: "slash", muzzle: "gun", impact: "hit", explosion: "boom", beam: "beam", wave: "whoosh", impactframe: "hit", shockwave: "hit", crack: "hit", chain: "boom", tracer: "gun", shield: "clang", lightning: "beam" };
+window.__sfx = (n) => SFX.play(n);
+function fxDraw() {
+  const W = fxc.clientWidth, H = fxc.clientHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = Math.max(2, Math.round(W * dpr)), ch = Math.max(2, Math.round(H * dpr));
+  if (fxc.width !== cw || fxc.height !== ch) { fxc.width = cw; fxc.height = ch; }
+  fg.clearRect(0, 0, cw, ch);
+  const act = [];
+  if (fxHold) act.push([fxHold.e, fxHold.p]);
+  else {
+    const now = performance.now() / 1000;
+    for (let i = fxList.length - 1; i >= 0; i--) {
+      const e = fxList[i], p = (now - e.t0) / (e.dur || FX2[e.type].dur);
+      if (p >= 1) { fxList.splice(i, 1); continue; }
+      if (e.ax != null && e.ay != null) { const q = imgToScreen(e.ax, e.ay); e.x = q[0]; e.y = q[1]; }   // 定位點（圖上座標）→ 畫面座標，隨鏡頭移動
+      if (e.bx != null && e.by != null) { const q = imgToScreen(e.bx, e.by); e.x2 = q[0]; e.y2 = q[1]; }
+      act.unshift([e, p]);
+    }
+  }
+  for (const [e, p] of act) if (FX_PRE.has(e.type)) fxDrawOne(fg, cw, ch, e, p);
+  subjDraw(fg, cw, ch);
+  for (const [e, p] of act) if (!FX_PRE.has(e.type)) fxDrawOne(fg, cw, ch, e, p);
+  drawLoupe(fg, cw, ch);
+  drawCutin(fg, cw, ch);
+  fxPost(act);
+}
+const cutinImgs = {};
+const cutinMeta = {};
+for (const [cid, val] of Object.entries(CFG.cutins || {})) {
+  const src = typeof val === "string" ? val : (val && val.src);
+  if (!src) continue;
+  const im = new Image();
+  im.src = src;
+  cutinImgs[cid] = im;
+  cutinMeta[cid] = typeof val === "object" && val ? val : {};
+}
+function drawCutin(g, W, H) {
+  const ci = state.cutin;
+  if (!ci) return;
+  const id = typeof ci === "string" ? ci : ci.id;
+  const im = cutinImgs[id];
+  if (!im || !im.complete || !im.naturalWidth) return;
+  const cm = cutinMeta[id] || {};
+  const shape = (typeof ci === "object" && ci.shape) || cm.shape || "square";
+  const age = Math.max(0, performance.now() / 1000 - (ci._t0 || 0));
+  const pop = fxEase(Math.min(1, age / 0.22));
+  const m = Math.min(W, H);
+  const pad = m * 0.032;
+  const pos = (typeof ci === "object" && ci.pos) || cm.pos || "tr";
+  const iw = im.naturalWidth, ih = im.naturalHeight;
+  let bw, bh;
+  if (shape === "wide") {
+    bw = m * clamp(Number(ci.scale || 0.46), 0.26, 0.68) * (0.86 + 0.14 * pop);
+    bh = bw * (7 / 16);
+  } else {
+    bw = bh = m * clamp(Number(ci.scale || 0.34), 0.18, 0.52) * (0.86 + 0.14 * pop);
+  }
+  const x = pos.includes("l") ? pad : (W - bw - pad);
+  const y = pos.includes("b") ? (H - bh - pad - (state.mode === "avg" ? H * 0.18 : 0)) : (pad + 44);
+  // 依目標框形狀等比置中裁切原圖（生成 1:1 也能無拉伸切出 16:7 橫條或圓形特寫框）
+  const dstRatio = bw / bh, srcRatio = iw / ih;
+  let sx = 0, sy = 0, sw = iw, sh = ih;
+  if (srcRatio > dstRatio) { sw = ih * dstRatio; sx = (iw - sw) / 2; }
+  else { sh = iw / dstRatio; sy = (ih - sh) / 2; }
+
+  g.save();
+  g.globalAlpha = pop;
+  g.shadowColor = "rgba(0,0,0,0.68)";
+  g.shadowBlur = m * 0.025;
+  if (shape === "circle") {
+    const cx = x + bw / 2, cy = y + bh / 2, r = bw / 2;
+    g.beginPath(); g.arc(cx, cy, r + 4, 0, TAU); g.fillStyle = "#fff"; g.fill();
+    g.shadowBlur = 0;
+    g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.clip();
+    g.drawImage(im, sx, sy, sw, sh, x, y, bw, bh);
+    g.strokeStyle = "#111"; g.lineWidth = Math.max(2, m * 0.003);
+    g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.stroke();
+  } else {
+    g.fillStyle = "#fff";
+    g.fillRect(x - 4, y - 4, bw + 8, bh + 8);
+    g.shadowBlur = 0;
+    g.drawImage(im, sx, sy, sw, sh, x, y, bw, bh);
+    g.strokeStyle = "#111";
+    g.lineWidth = Math.max(2, m * 0.003);
+    g.strokeRect(x, y, bw, bh);
+  }
+  g.restore();
+}
+function drawLoupe(g, W, H) {
+  const lp = state.loupe;
+  if (!lp || !canvas || canvas.width < 2 || canvas.height < 2) return;
+  const m = Math.min(W, H);
+  const rad = Math.round(m * (lp.size || 0.19));
+  const lx = lp.side === "left" ? rad + Math.round(m * 0.04) : W - rad - Math.round(m * 0.04);
+  const ly = Math.round(H * (lp.py || 0.36));
+  const sc = imgToScreen(lp.x != null ? lp.x : 0.5, lp.y != null ? lp.y : 0.5);
+  const zoom = Math.max(1.2, Number(lp.zoom || 2.2));
+  const srcW = (rad * 2) / zoom * (canvas.width / W);
+  const srcH = (rad * 2) / zoom * (canvas.height / H);
+  const sx = clamp(sc[0] * canvas.width - srcW / 2, 0, Math.max(0, canvas.width - srcW));
+  const sy = clamp(sc[1] * canvas.height - srcH / 2, 0, Math.max(0, canvas.height - srcH));
+  g.save();
+  g.shadowColor = "rgba(0,0,0,0.55)"; g.shadowBlur = m * 0.025;
+  g.beginPath();
+  if (lp.shape === "rect") {
+    g.roundRect ? g.roundRect(lx - rad, ly - rad * 0.85, rad * 2, rad * 1.7, 14) : g.rect(lx - rad, ly - rad * 0.85, rad * 2, rad * 1.7);
+  } else {
+    g.arc(lx, ly, rad, 0, TAU);
+  }
+  g.fillStyle = "#111"; g.fill();
+  g.shadowBlur = 0;
+  g.clip();
+  g.drawImage(canvas, sx, sy, srcW, srcH, lx - rad, ly - rad, rad * 2, rad * 2);
+  g.restore();
+  g.save();
+  g.strokeStyle = "rgba(255,255,255,0.88)"; g.lineWidth = Math.max(2.5, m * 0.004);
+  g.beginPath();
+  if (lp.shape === "rect") {
+    g.roundRect ? g.roundRect(lx - rad, ly - rad * 0.85, rad * 2, rad * 1.7, 14) : g.rect(lx - rad, ly - rad * 0.85, rad * 2, rad * 1.7);
+  } else {
+    g.arc(lx, ly, rad, 0, TAU);
+  }
+  g.stroke();
+  g.restore();
+}
+window.__fx = triggerFx;
+window.__fxHold = (type, p, o) => { fxHold = type ? { e: Object.assign({ type, seed: 12345 }, o || {}), p } : null; fxDraw(); };
+
+/* ================= 表情特寫小分鏡 ================= */
+const CLOSEUPS = Object.fromEntries((CFG.closeups || []).map((c) => [c.id, c]));
+const cuBox = document.getElementById("closeup");
+const cuImg = cuBox.querySelector("img");
+let cuNow = null, cuTimer = 0;
+function placeCloseup(c) {
+  if (!c) return;
+  cuBox.className = (cuBox.classList.contains("on") ? "on " : "") + c.style;
+  cuBox.style.setProperty("--k", String(c.size));
+  const u = Math.min(innerWidth, innerHeight);
+  const w = c.style === "corner" || c.style === "slant" || c.style === "round" ? u * c.size : 0;
+  cuBox.style.left = c.style === "band" || c.style === "full" ? "0px" : Math.round(c.x * innerWidth - w / 2) + "px";
+  cuBox.style.top = c.style === "full" ? "0px" : Math.round(c.y * innerHeight - (c.style === "band" ? innerHeight * 0.11 : w / 2)) + "px";
+  cuBox.style.transform = c.tilt ? "rotate(" + c.tilt + "deg)" : "";
+}
+function showCloseup(id) {
+  clearTimeout(cuTimer);
+  const c = id ? CLOSEUPS[id] : null;
+  if (!c || !ASSETS[c.key]) {
+    cuBox.classList.remove("on");
+    cuNow = null;
+    return;
+  }
+  cuNow = c;
+  if (cuImg.getAttribute("data-k") !== c.key) { cuImg.src = ASSETS[c.key]; cuImg.setAttribute("data-k", c.key); }
+  cuBox.classList.remove("on", "shake");
+  placeCloseup(c);
+  void cuBox.offsetWidth;
+  cuBox.classList.add("on");
+  if (c.shake) { cuBox.classList.add("shake"); cuTimer = setTimeout(() => cuBox.classList.remove("shake"), 360); }
+}
+window.addEventListener("resize", () => placeCloseup(cuNow));
+
+/* ================= AVG 劇本控制（支援單幕與多幕連播） ================= */
+const SCENES = (CFG.scenes && CFG.scenes.length) ? CFG.scenes : null;
+let sceneIdx = 0;
+let SCRIPT = CFG.script || [];
+const avg = { shown: 0, fullText: "", typing: false, talking: false, timer: 0, autoWait: 0 };
+
+function switchScene(idx, startAtEnd = false) {
+  if (!SCENES || idx < 0 || idx >= SCENES.length) return;
+  const curtain = document.getElementById("curtain");
+  const doSwap = () => {
+    sceneIdx = idx;
+    const sc = SCENES[sceneIdx];
+    SCRIPT = sc.script || [];
+    CFG.cameras = sc.cameras || CFG.cameras;
+    CFG.width = sc.width || CFG.width;
+    CFG.height = sc.height || CFG.height;
+    CFG.aspect = sc.aspect || CFG.aspect;
+    if (tex[sc.base_key]) tex.base = tex[sc.base_key];
+    if (compFBO && (compFBO.w !== CFG.width || compFBO.h !== CFG.height)) {
+      compFBO = makeFBO(CFG.width, CFG.height);
+    }
+    const sd = sc.defaults || {};
+    if (sd.mood && MOODS[sd.mood]) state.mood = sd.mood;
+    if (sd.particle && PARTICLES[sd.particle]) state.particle = sd.particle;
+    if (sd.rhythm != null) state.rhythm = clamp(Number(sd.rhythm), 0, 4);
+    state.loupe = null;
+    state.cutin = null;
+    fxList.length = 0;
+    setCamera((CFG.cameras && CFG.cameras[0]) ? CFG.cameras[0].id : "full");
+    state.camCur = Object.assign({}, state.camTarget);
+    resize();
+    buildTopbar();
+    buildPanel();
+    applyStep(startAtEnd ? Math.max(0, SCRIPT.length - 1) : 0);
+    syncVisibility();
+    if (curtain) curtain.classList.remove("on");
+  };
+  if (curtain && !MANUAL) {
+    curtain.classList.add("on");
+    setTimeout(doSwap, 210);
+  } else {
+    doSwap();
+  }
+}
+
+function applyStep(idx) {
+  if (!SCRIPT.length) return;
+  state.scriptIdx = clamp(idx, 0, SCRIPT.length - 1);
+  const step = SCRIPT[state.scriptIdx];
+  if (step.set) {
+    for (const [gid, val] of Object.entries(step.set)) {
+      const g = (CFG.groups || []).find((x) => x.id === gid);
+      if (!g) continue;
+      if (g.mode === "multi") {
+        state.groups[gid] = new Set(Array.isArray(val) ? val : (val ? [val] : []));
+      } else {
+        state.groups[gid] = val;
+      }
+    }
+  }
+  showCloseup(step.closeup || null);
+  if (step.pose) setPose(step.pose, "main");
+  if (step.move) startMove(step.move, "main");
+  for (const [aid, pid] of Object.entries(step.poses || {})) setPose(pid, aid);
+  for (const [aid, mv] of Object.entries(step.moves || {})) startMove(mv, aid);
+  if (step.sfx) { const list = Array.isArray(step.sfx) ? step.sfx : [step.sfx]; list.forEach((n, k) => setTimeout(() => SFX.play(n), k * 140)); }
+  if (step.camera) setCamera(step.camera);
+  // 切到下一句時清掉上一句殘留的臉紅，避免臉紅停留過久跨句殘影
+  for (let i = fxList.length - 1; i >= 0; i--) {
+    if (fxList[i].type === "blush") fxList.splice(i, 1);
+  }
+  state.loupe = step.loupe || null;
+  if (step.cutin) {
+    const cObj = typeof step.cutin === "string" ? { id: step.cutin } : Object.assign({}, step.cutin);
+    cObj._t0 = performance.now() / 1000;
+    state.cutin = cObj;
+  } else {
+    state.cutin = null;
+  }
+  if (step.rhythm != null) state.rhythm = clamp(Number(step.rhythm), 0, 4);
+  if (step.breath_rate != null) state.breathRate = Number(step.breath_rate);
+  if (step.mood && MOODS[step.mood]) state.mood = step.mood;
+  if (step.particle && PARTICLES[step.particle]) state.particle = step.particle;
+  runActionFx(step.fx);
+
+  avg.fullText = String(step.text || "");
+  avg.shown = 0;
+  avg.typing = avg.fullText.length > 0;
+  avg.talking = !!step.talk && avg.typing;
+  avg.autoWait = 0;
+  syncAvgBox();
+  syncPanel();
+}
+
+function advanceAvg() {
+  if (!SCRIPT.length) return;
+  if (avg.typing) {
+    avg.shown = avg.fullText.length;
+    avg.typing = false;
+    avg.talking = false;
+    syncAvgBox();
+    return;
+  }
+  if (state.scriptIdx < SCRIPT.length - 1) applyStep(state.scriptIdx + 1);
+  else if (SCENES && sceneIdx < SCENES.length - 1) switchScene(sceneIdx + 1, false);
+  else {
+    state.autoPlay = false;
+    syncAvgBox();
+  }
+}
+
+/* ================= 安全 DOM 建構（無 innerHTML 字串拼接） ================= */
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k === "style" && typeof v === "string") node.style.cssText = v;
+      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+      else if (k === "value") node.value = v;
+      else if (k === "checked") node.checked = !!v;
+      else if (k === "disabled") node.disabled = !!v;
+      else node.setAttribute(k, String(v));
+    }
+  }
+  for (const ch of children.flat()) {
+    if (ch === null || ch === undefined || ch === false) continue;
+    node.appendChild(typeof ch === "string" ? document.createTextNode(ch) : ch);
+  }
+  return node;
+}
+
+const topbar = document.getElementById("topbar");
+const panel = document.getElementById("panel");
+const avgBox = document.getElementById("avgBox");
+let fpsEl = null, avgSpeakerEl = null, avgTextEl = null, avgCaretEl = null, avgProgEl = null, avgAutoBtn = null;
+const panelRefs = { pills: {}, sliders: {}, checks: {}, selects: {} };
+let wantShot = false;
+
+function setMode(m) {
+  state.mode = m;
+  if (m === "avg" && !SCRIPT.length) state.mode = "gallery";
+  syncVisibility();
+  syncTopbar();
+  syncPanel();
+  syncAvgBox();
+}
+
+function syncVisibility() {
+  const hide = state.uiHidden;
+  topbar.classList.toggle("hidden", hide);
+  panel.classList.toggle("hidden", hide || state.mode !== "gallery");
+  avgBox.classList.toggle("hidden", hide || state.mode !== "avg" || !SCRIPT.length);
+}
+
+function buildTopbar() {
+  topbar.replaceChildren();
+  if (SCENES && SCENES.length > 1) {
+    const sel = el("select", {
+      class: "btn",
+      style: "max-width:210px",
+      onchange: (e) => switchScene(parseInt(e.target.value, 10), false),
+    }, SCENES.map((sc, i) => el("option", { value: i, selected: i === sceneIdx }, `${i + 1}/${SCENES.length} ${sc.title || sc.id}`)));
+    sel.value = String(sceneIdx);
+    topbar.appendChild(sel);
+  }
+  if (SCRIPT.length) {
+    topbar.appendChild(el("button", {
+      class: "btn" + (state.mode === "avg" ? " active" : ""),
+      onclick: () => setMode("avg"),
+    }, "劇情模式"));
+    topbar.appendChild(el("button", {
+      class: "btn" + (state.mode === "gallery" ? " active" : ""),
+      onclick: () => setMode("gallery"),
+    }, "自由鑑賞"));
+  }
+  if (SCRIPT.some((st) => st.sfx)) topbar.appendChild(el("button", { class: "btn" + (SFX.muted ? "" : " active"), onclick: () => { SFX.muted = !SFX.muted; buildTopbar(); } }, SFX.muted ? "音效關" : "音效開"));
+  topbar.appendChild(el("button", { class: "btn", onclick: () => { wantShot = true; } }, "截圖"));
+  topbar.appendChild(el("button", { class: "btn", onclick: () => { state.uiHidden = !state.uiHidden; syncVisibility(); } }, "隱藏 (H)"));
+  topbar.appendChild(el("button", {
+    class: "btn",
+    onclick: () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); },
+  }, "全螢幕 (F)"));
+}
+function syncTopbar() { buildTopbar(); }
+
+function buildAvgBox() {
+  avgBox.replaceChildren();
+  if (!SCRIPT.length) return;
+  avgSpeakerEl = el("div", { id: "avgSpeaker" }, "");
+  avgCaretEl = el("span", { id: "avgCaret" }, "▼");
+  avgTextEl = el("div", { id: "avgText" });
+  avgProgEl = el("span", {}, "");
+  avgAutoBtn = el("button", {
+    class: "btn",
+    onclick: (e) => { e.stopPropagation(); state.autoPlay = !state.autoPlay; syncAvgBox(); },
+  }, "自動播放");
+  const prevBtn = el("button", {
+    class: "btn",
+    onclick: (e) => {
+      e.stopPropagation();
+      if (state.scriptIdx > 0) applyStep(state.scriptIdx - 1);
+      else if (SCENES && sceneIdx > 0) switchScene(sceneIdx - 1, true);
+    },
+  }, "上一句");
+  const replayBtn = el("button", {
+    class: "btn",
+    onclick: (e) => { e.stopPropagation(); applyStep(0); },
+  }, "重頭播放");
+  const galBtn = el("button", {
+    class: "btn",
+    onclick: (e) => { e.stopPropagation(); setMode("gallery"); },
+  }, "自由鑑賞");
+  avgBox.appendChild(avgSpeakerEl);
+  avgBox.appendChild(avgTextEl);
+  avgBox.appendChild(el("div", { id: "avgFoot" },
+    avgProgEl,
+    el("div", { class: "grp" }, prevBtn, avgAutoBtn, replayBtn, galBtn),
+  ));
+  avgBox.addEventListener("click", (e) => {
+    if (e.target.tagName === "BUTTON") return;
+    advanceAvg();
+  });
+}
+
+function syncAvgBox() {
+  if (!SCRIPT.length || !avgTextEl) return;
+  const step = SCRIPT[state.scriptIdx] || {};
+  const sp = step.speaker || "";
+  avgSpeakerEl.textContent = sp;
+  avgSpeakerEl.classList.toggle("hidden", !sp);
+  avgTextEl.replaceChildren(document.createTextNode(avg.fullText.slice(0, Math.floor(avg.shown))));
+  if (!avg.typing) avgTextEl.appendChild(avgCaretEl);
+  const sceneTag = (SCENES && SCENES.length > 1) ? `[第 ${sceneIdx + 1}/${SCENES.length} 幕 · ${SCENES[sceneIdx].title || ""}] ` : "";
+  avgProgEl.textContent = `${sceneTag}${state.scriptIdx + 1} / ${SCRIPT.length}（點擊畫面或按空白鍵繼續）`;
+  avgAutoBtn.classList.toggle("active", state.autoPlay);
+}
+
+function makeSlider(key, label, min, max, step, fmt) {
+  const valEl = el("b", { class: "val" }, fmt(state[key]));
+  const inp = el("input", {
+    type: "range", min, max, step, value: state[key],
+    oninput: (e) => { state[key] = parseFloat(e.target.value); valEl.textContent = fmt(state[key]); },
+  });
+  panelRefs.sliders[key] = { inp, valEl, fmt };
+  return el("label", { class: "ctrl-row" }, el("span", { class: "lbl" }, label), inp, valEl);
+}
+
+function makeCheck(key, label, disabled = false) {
+  const inp = el("input", {
+    type: "checkbox", checked: state[key], disabled,
+    onchange: (e) => { state[key] = e.target.checked; },
+  });
+  panelRefs.checks[key] = inp;
+  return el("label", {}, inp, label);
+}
+
+function buildPanel() {
+  panel.replaceChildren();
+  fpsEl = el("span", { class: "p-fps" }, "");
+  panel.appendChild(el("div", { class: "p-head" }, el("h1", {}, CFG.title || "差分 CG 場景"), fpsEl));
+
+  // 差分群組
+  for (const g of (CFG.groups || [])) {
+    const wrap = el("div", { class: "pills" });
+    panelRefs.pills["g:" + g.id] = [];
+    for (const it of g.items) {
+      const b = el("button", {
+        class: "pill",
+        onclick: () => {
+          if (g.mode === "multi") {
+            const s = state.groups[g.id];
+            if (s.has(it.id)) s.delete(it.id); else s.add(it.id);
+          } else {
+            state.groups[g.id] = it.id;
+          }
+          syncPanel();
+        },
+      }, it.label);
+      panelRefs.pills["g:" + g.id].push({ id: it.id, btn: b });
+      wrap.appendChild(b);
+    }
+    panel.appendChild(el("div", { class: "sec" }, el("div", { class: "sec-title" }, g.label), wrap));
+  }
+
+  // 鏡頭預設
+  if (CFG.cameras && CFG.cameras.length > 0) {
+    const cwrap = el("div", { class: "pills" });
+    panelRefs.pills.cam = [];
+    for (const c of CFG.cameras) {
+      const b = el("button", { class: "pill", onclick: () => { setCamera(c.id); syncPanel(); } }, c.label);
+      panelRefs.pills.cam.push({ id: c.id, btn: b });
+      cwrap.appendChild(b);
+    }
+    const fitWrap = el("div", { class: "pills" });
+    panelRefs.pills.fit = [];
+    for (const [fid, flbl] of [["fit", "完整顯示"], ["cover", "填滿畫面"]]) {
+      const fb = el("button", { class: "pill", onclick: () => { state.fitMode = fid; resize(); syncPanel(); } }, flbl);
+      panelRefs.pills.fit.push({ id: fid, btn: fb });
+      fitWrap.appendChild(fb);
+    }
+    const copyCamBtn = el("button", {
+      class: "btn",
+      onclick: () => {
+        const txt = JSON.stringify({
+          x: Number(state.camTarget.x.toFixed(3)),
+          y: Number(state.camTarget.y.toFixed(3)),
+          zoom: Number(state.camTarget.zoom.toFixed(2)),
+        });
+        if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+        copyCamBtn.textContent = "已複製 " + txt;
+        setTimeout(() => { copyCamBtn.textContent = "複製目前鏡頭座標"; }, 2200);
+      },
+    }, "複製目前鏡頭座標");
+    panel.appendChild(el("div", { class: "sec" }, el("div", { class: "sec-title" }, "鏡頭與版面"), cwrap, fitWrap, copyCamBtn));
+  }
+
+  // 動態與多段演進循環編排（依體位／情境決定方向角、幅度與多段時間軸；SFW 封裝檔自動隱藏）
+  const IS_ADULT = Boolean(CFG.adult_mode);
+  const NSFW_LOOPS = {
+    auto_escalate: {
+      name: "自動漸進演進",
+      phases: [
+        { dur: 4.0, rhythm: 1, angle: 90, amp: 0.011, breath: 1.2, fx: ["heartbeat"] },
+        { dur: 4.5, rhythm: 2, angle: 85, amp: 0.016, breath: 1.6, fx: ["blush"] },
+        { dur: 4.0, rhythm: 4, angle: 80, amp: 0.022, breath: 2.1, fx: ["blush", "speed", "rblur", "heartbeat"] },
+        { dur: 2.4, rhythm: 4, angle: 90, amp: 0.024, breath: 2.4, climax: true, fx: ["blush", "splash"] },
+        { dur: 3.8, rhythm: 0, angle: 90, amp: 0.008, breath: 1.4, fx: ["blush"] },
+      ],
+    },
+    cowgirl: {
+      name: "騎乘上下",
+      phases: [
+        { dur: 4.0, rhythm: 1, angle: 90, amp: 0.016, jiggle: 0.95, breath: 1.3, fx: ["blush"] },
+        { dur: 4.5, rhythm: 3, angle: 90, amp: 0.024, jiggle: 1.0, breath: 1.9, fx: ["blush", "heartbeat"] },
+        { dur: 2.5, rhythm: 4, angle: 90, amp: 0.026, jiggle: 1.0, breath: 2.3, climax: true, fx: ["splash", "rblur"] },
+        { dur: 3.2, rhythm: 1, angle: 90, amp: 0.010, jiggle: 0.75, breath: 1.4, fx: [] },
+      ],
+    },
+    doggystyle: {
+      name: "後入斜衝",
+      phases: [
+        { dur: 3.8, rhythm: 2, angle: 32, amp: 0.018, jiggle: 0.9, breath: 1.5, fx: ["zoompunch"] },
+        { dur: 4.2, rhythm: 3, angle: 28, amp: 0.024, jiggle: 1.0, breath: 2.0, fx: ["speed", "zoompunch", "blush"] },
+        { dur: 2.4, rhythm: 4, angle: 25, amp: 0.026, jiggle: 1.0, breath: 2.3, climax: true, fx: ["splash", "impact"] },
+        { dur: 3.0, rhythm: 1, angle: 32, amp: 0.010, jiggle: 0.65, breath: 1.4, fx: ["blush"] },
+      ],
+    },
+    missionary: {
+      name: "壓倒親密",
+      phases: [
+        { dur: 4.2, rhythm: 1, angle: 65, amp: 0.012, breath: 1.3, fx: ["heartbeat", "blush"] },
+        { dur: 4.5, rhythm: 2, angle: 65, amp: 0.018, breath: 1.7, fx: ["blush"] },
+        { dur: 3.8, rhythm: 3, angle: 65, amp: 0.022, breath: 2.1, fx: ["blush", "rblur", "heartbeat"] },
+        { dur: 2.5, rhythm: 4, angle: 65, amp: 0.024, breath: 2.3, climax: true, fx: ["splash", "blush"] },
+      ],
+    },
+    oral_service: {
+      name: "口部侍奉",
+      phases: [
+        { dur: 4.5, rhythm: 2, angle: 90, amp: 0.010, breath: 1.4, cam: "face", fx: ["blush"] },
+        { dur: 4.0, rhythm: 3, angle: 90, amp: 0.013, breath: 1.8, cam: "face", fx: ["blush", "heartbeat"] },
+        { dur: 2.4, rhythm: 4, angle: 90, amp: 0.014, breath: 2.0, cam: "face", climax: true, fx: ["splash", "blush"] },
+      ],
+    },
+    foreplay_tease: {
+      name: "前戲挑逗",
+      phases: [
+        { dur: 4.5, rhythm: 0, angle: 90, amp: 0.008, breath: 1.35, fx: ["heartbeat", "blush"] },
+        { dur: 4.5, rhythm: 1, angle: 80, amp: 0.009, breath: 1.55, fx: ["blush", "vignette"] },
+      ],
+    },
+    climax_loop: {
+      name: "高潮衝刺",
+      phases: [
+        { dur: 3.5, rhythm: 4, angle: 90, amp: 0.024, breath: 2.2, fx: ["blush", "speed", "rblur"] },
+        { dur: 2.8, rhythm: 4, angle: 90, amp: 0.026, breath: 2.4, climax: true, fx: ["blush", "splash"] },
+      ],
+    },
+    afterglow_rest: {
+      name: "事後餘韻",
+      phases: [
+        { dur: 5.5, rhythm: 0, angle: 90, amp: 0.006, breath: 1.45, fx: ["blush"] },
+        { dur: 5.0, rhythm: 0, angle: 90, amp: 0.006, breath: 1.15, fx: ["heartbeat"] },
+      ],
+    },
+  };
+  if (Array.isArray(d0.loop_timeline) && d0.loop_timeline.length) {
+    NSFW_LOOPS.custom_prompt = { name: d0.loop_title || "✨ Prompt 專屬編排", phases: d0.loop_timeline };
+  }
+  let loopPresetTimer = null;
+  const ANCHORS = (CFG.defaults && CFG.defaults.fx_anchors) || {};
+  function anchorFor(kind, fallbackX, fallbackY) {
+    const pt = ANCHORS[kind];
+    if (Array.isArray(pt) && pt.length >= 2) return [clamp(Number(pt[0]), 0, 1), clamp(Number(pt[1]), 0, 1)];
+    return [fallbackX, fallbackY];
+  }
+  function stopNsfwLoop() {
+    if (loopPresetTimer) { clearTimeout(loopPresetTimer); loopPresetTimer = null; }
+  }
+  function applyNsfwLoop(key) {
+    stopNsfwLoop();
+    const preset = NSFW_LOOPS[key];
+    if (!preset || !Array.isArray(preset.phases) || !preset.phases.length) return;
+    let phaseIdx = 0;
+    const runPhase = () => {
+      const ph = preset.phases[phaseIdx % preset.phases.length];
+      phaseIdx++;
+      if (!document.hidden && ph) {
+        if (ph.mood && MOODS[ph.mood]) state.mood = ph.mood;
+        if (ph.particle && PARTICLES[ph.particle]) state.particle = ph.particle;
+        if (ph.rhythm != null) state.rhythm = clamp(Number(ph.rhythm), 0, 4);
+        if (ph.angle != null) state.rhythmAngle = Number(ph.angle);
+        if (ph.amp != null) state.rhythmAmp = clamp(Number(ph.amp), 0.002, 0.045);
+        if (ph.jiggle != null) state.jiggle = clamp(Number(ph.jiggle), 0, 1.2);
+        if (ph.breath != null) state.breathRate = clamp(Number(ph.breath), 0.6, 2.8);
+        if (ph.cam) setCamera(ph.cam);
+        const fc = (CFG.cameras || []).find((c) => c.id === "face");
+        const [bx, by] = anchorFor("blush", fc ? fc.x : 0.5, fc ? fc.y + 0.02 : 0.34);
+        const [sx, sy] = anchorFor("splash", bx, Math.min(0.85, by + 0.08));
+        if (ph.climax) triggerClimax();
+        for (const f of (ph.fx || [])) {
+          const ft = typeof f === "string" ? f : (f && f.type);
+          if (!ft) continue;
+          if (ft === "blush") triggerFx("blush", { ax: bx, ay: by, level: (f && f.level) || 2, dur: Math.min(3.0, Number(ph.dur || 2.4)) });
+          else if (ft === "splash") triggerFx("splash", { ax: sx, ay: sy, angle: -1.2 });
+          else if (ft === "onomato") triggerFx("onomato", { text: (f && f.text) || "唔♡" });
+          else triggerFx(ft, typeof f === "object" ? f : undefined);
+        }
+        syncPanel();
+      }
+      const waitMs = Math.max(1200, Math.round(Number((ph && ph.dur) || 4.0) * 1000));
+      loopPresetTimer = setTimeout(runPhase, waitMs);
+    };
+    runPhase();
+  }
+  const nsfwLoopWrap = IS_ADULT ? el("div", { class: "pills" },
+    Object.entries(NSFW_LOOPS).map(([k, v]) => el("button", { class: "pill", onclick: () => applyNsfwLoop(k) }, v.name)),
+    el("button", { class: "pill", onclick: () => { stopNsfwLoop(); state.rhythm = 0; syncPanel(); } }, "停循環"),
+  ) : null;
+  const initLoop = (d0.nsfw_loop && NSFW_LOOPS[d0.nsfw_loop]) ? d0.nsfw_loop : (NSFW_LOOPS.custom_prompt ? "custom_prompt" : "");
+  if (IS_ADULT && initLoop) setTimeout(() => applyNsfwLoop(initLoop), 600);
+  const rwrap = el("div", { class: "pills" });
+  panelRefs.pills.rhythm = [];
+  if (IS_ADULT) {
+    RHYTHM_NAMES.forEach((rn, idx) => {
+      const b = el("button", { class: "pill", onclick: () => { state.rhythm = idx; syncPanel(); } }, rn);
+      panelRefs.pills.rhythm.push({ id: idx, btn: b });
+      rwrap.appendChild(b);
+    });
+  }
+  const loupeBtn = el("button", {
+    class: "btn",
+    onclick: () => {
+      const [lx, ly] = anchorFor("loupe", state.camCur.x, state.camCur.y);
+      state.loupe = state.loupe ? null : { x: lx, y: ly, zoom: 2.2, shape: "circle" };
+      loupeBtn.classList.toggle("active", Boolean(state.loupe));
+    },
+  }, "局部放大框");
+  const CINEMA_FX = new Set(["blush", "emote", "heartbeat", "splash", "impact", "speed", "impactframe", "zoompunch", "mblur", "rblur", "onomato", "vignette", "letterbox", "focus", "tilt"]);
+  const makeFxBtn = ([k, v]) => el("button", {
+    class: "btn",
+    onclick: () => {
+      if (k === "blush" || k === "splash") {
+        const fc = (CFG.cameras || []).find((c) => c.id === "face");
+        const [ax, ay] = anchorFor(k, fc ? fc.x : 0.5, fc ? fc.y + 0.02 : 0.36);
+        triggerFx(k, { ax, ay });
+      } else {
+        triggerFx(k);
+      }
+    },
+  }, v.name);
+  const availFx = Object.entries(FX2).filter(([, v]) => IS_ADULT || !v.adult);
+  const isActionTrack = CFG.track === "action";
+  const primaryFx = isActionTrack ? availFx : availFx.filter(([k]) => CINEMA_FX.has(k));
+  const extraFx = isActionTrack ? [] : availFx.filter(([k]) => !CINEMA_FX.has(k));
+  const fxBtns = el("div", {},
+    el("div", { class: "pills" },
+      IS_ADULT ? el("button", { class: "btn accent", onclick: () => triggerClimax() }, "⚡ 高潮演出") : null,
+      loupeBtn,
+      el("button", { class: "btn", onclick: () => triggerShake(1.0) }, "震動"),
+      el("button", { class: "btn", onclick: () => triggerFlash(0.85) }, "閃白"),
+      ...primaryFx.map(makeFxBtn),
+    ),
+    extraFx.length ? el("details", { style: "margin-top:6px" },
+      el("summary", { style: "cursor:pointer;font-size:11px;opacity:.72" }, "戰鬥／進階特效"),
+      el("div", { class: "pills", style: "margin-top:6px" }, ...extraFx.map(makeFxBtn)),
+    ) : null,
+  );
+  const checks = el("div", { class: "checks" },
+    makeCheck("breathe", "呼吸"),
+    makeCheck("blink", "眨眼", !(CFG.face && CFG.face.eyes)),
+    makeCheck("talk", "說話", !(CFG.face && CFG.face.mouth)),
+    makeCheck("autoCam", "微距視差"),
+  );
+  panel.appendChild(el("div", { class: "sec" },
+    el("div", { class: "sec-title" }, IS_ADULT ? "動態與律動" : "動態與特效"),
+    IS_ADULT ? nsfwLoopWrap : null,
+    IS_ADULT ? rwrap : null,
+    IS_ADULT ? makeSlider("rhythmAmp", "律動幅度", 0.002, 0.045, 0.001, (v) => Math.round(v * 1000) + "") : null,
+    IS_ADULT ? makeSlider("rhythmAngle", "律動角度", 0, 360, 5, (v) => Math.round(v) + "°") : null,
+    makeSlider("fxScale", "特效大小", 0.4, 2.2, 0.05, (v) => Math.round(v * 100) + "%"),
+    makeSlider("breathRate", "呼吸頻率", 0.5, 2.8, 0.05, (v) => v.toFixed(1) + "x"),
+    (IS_ADULT && CFG.ctrl && CFG.ctrl.jiggle) ? makeSlider("jiggle", "局部彈性", 0, 1.8, 0.05, (v) => v.toFixed(2)) : null,
+    CFG.ctrl && CFG.ctrl.motion ? makeSlider("flutter", "髮衣擺動", 0, 2.0, 0.05, (v) => v.toFixed(2)) : null,
+    checks,
+    fxBtns,
+  ));
+
+  // 氣氛與粒子
+  const moodSel = el("select", { onchange: (e) => { state.mood = e.target.value; } },
+    Object.entries(MOODS).map(([k, v]) => el("option", { value: k }, v.name)));
+  const partSel = el("select", { onchange: (e) => { state.particle = e.target.value; } },
+    Object.entries(PARTICLES).map(([k, v]) => el("option", { value: k }, v.name)));
+  panelRefs.selects.mood = moodSel;
+  panelRefs.selects.particle = partSel;
+  panel.appendChild(el("div", { class: "sec" },
+    el("div", { class: "sec-title" }, "氣氛與環境"),
+    el("label", { class: "ctrl-row" }, el("span", { class: "lbl" }, "氣氛色調"), moodSel),
+    el("label", { class: "ctrl-row" }, el("span", { class: "lbl" }, "粒子特效"), partSel),
+    el("div", { class: "hint" }, "滾輪縮放、拖曳平移鏡頭　H 隱藏介面　F 全螢幕"),
+  ));
+}
+
+function syncPanel() {
+  for (const g of (CFG.groups || [])) {
+    const cur = state.groups[g.id];
+    for (const item of (panelRefs.pills["g:" + g.id] || [])) {
+      const on = cur instanceof Set ? cur.has(item.id) : cur === item.id;
+      item.btn.classList.toggle("on", on);
+    }
+  }
+  for (const item of (panelRefs.pills.cam || [])) item.btn.classList.toggle("on", item.id === state.cameraId);
+  for (const item of (panelRefs.pills.fit || [])) item.btn.classList.toggle("on", item.id === state.fitMode);
+  for (const item of (panelRefs.pills.rhythm || [])) item.btn.classList.toggle("on", item.id === state.rhythm);
+  for (const [k, obj] of Object.entries(panelRefs.sliders)) {
+    obj.inp.value = state[k];
+    obj.valEl.textContent = obj.fmt(state[k]);
+  }
+  for (const [k, inp] of Object.entries(panelRefs.checks)) inp.checked = !!state[k];
+  if (panelRefs.selects.mood) panelRefs.selects.mood.value = state.mood;
+  if (panelRefs.selects.particle) panelRefs.selects.particle.value = state.particle;
+}
+
+buildTopbar();
+buildAvgBox();
+buildPanel();
+if (SCRIPT.length) applyStep(0);
+syncVisibility();
+syncPanel();
+
+/* ================= 互動事件（點擊／鍵盤／滾輪／拖曳） ================= */
+const canvas = document.getElementById("c");
+const mouse = { x: 0, y: 0, dragging: false, dx: 0, dy: 0, moved: false };
+canvas.addEventListener("pointerdown", (e) => {
+  if (state.mode === "gallery") {
+    mouse.dragging = true; mouse.dx = e.clientX; mouse.dy = e.clientY; mouse.moved = false;
+    canvas.classList.add("panning");
+    canvas.setPointerCapture(e.pointerId);
+  }
+});
+canvas.addEventListener("pointermove", (e) => {
+  mouse.x = (e.clientX / innerWidth) * 2 - 1;
+  mouse.y = (e.clientY / innerHeight) * 2 - 1;
+  if (mouse.dragging) {
+    const mx = e.clientX - mouse.dx, my = e.clientY - mouse.dy;
+    if (Math.hypot(mx, my) > 3) mouse.moved = true;
+    mouse.dx = e.clientX; mouse.dy = e.clientY;
+    const z = Math.max(1, state.camTarget.zoom);
+    state.camTarget.x = clamp(state.camTarget.x - (mx / innerWidth) / z, 0.05, 0.95);
+    state.camTarget.y = clamp(state.camTarget.y - (my / innerHeight) / z, 0.05, 0.95);
+    state.cameraId = "";
+  }
+});
+canvas.addEventListener("pointerup", () => {
+  if (mouse.dragging) { mouse.dragging = false; canvas.classList.remove("panning"); }
+});
+canvas.addEventListener("click", () => {
+  if (state.mode === "avg" && !state.uiHidden) advanceAvg();
+});
+canvas.addEventListener("wheel", (e) => {
+  if (state.mode !== "gallery") return;
+  e.preventDefault();
+  const f = e.deltaY < 0 ? 1.1 : 0.9;
+  state.camTarget.zoom = clamp(state.camTarget.zoom * f, 1.0, 3.2);
+  state.cameraId = "";
+  syncPanel();
+}, { passive: false });
+
+addEventListener("keydown", (e) => {
+  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
+  if (e.key === "h" || e.key === "H") { state.uiHidden = !state.uiHidden; syncVisibility(); }
+  else if (e.key === "f" || e.key === "F") { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }
+  else if (state.mode === "avg" && (e.key === " " || e.key === "Enter" || e.key === "ArrowRight")) { e.preventDefault(); advanceAvg(); }
+  else if (state.mode === "avg" && (e.key === "ArrowLeft" || e.key === "Backspace")) { e.preventDefault(); if (state.scriptIdx > 0) applyStep(state.scriptIdx - 1); }
+});
+
+/* ================= WebGL2 渲染管線 ================= */
+const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: true });
+if (!gl) { document.getElementById("err").style.display = "flex"; throw new Error("no webgl2"); }
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + "\n" + src);
+  return s;
+}
+function makeProgram(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(p, 0, "aPos");
+  gl.bindAttribLocation(p, 1, "aA");
+  gl.bindAttribLocation(p, 2, "aB");
+  gl.bindAttribLocation(p, 3, "aC");
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const nm = gl.getActiveUniform(p, i).name;
+    u[nm] = gl.getUniformLocation(p, nm);
+  }
+  return { p, u };
+}
+
+const H = "#version 300 es\nprecision highp float;\n";
+
+/* Pass 1: 差分局部圖層合成至離屏 FBO（與底圖像素 100% 對齊） */
+const patchVS = H + `
+in vec2 aPos;
+uniform vec4 uRect; // x, y, w, h (top-down normalized)
+out vec2 vUv;
+void main(){
+  vUv = aPos;
+  vec2 p = uRect.xy + aPos * uRect.zw;
+  gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+}`;
+const patchFS = H + `
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform float uAlpha;
+out vec4 o;
+void main(){
+  vec4 c = texture(uTex, vUv);
+  o = c * uAlpha;
+}`;
+
+/* Pass 2: 統一形變（呼吸＋律動＋局部彈性 Jiggle＋髮衣擺動＋視差＋鏡頭＋調色＋高潮閃白） */
+const quadVS = H + `
+in vec2 aPos;
+out vec2 vUv;
+void main(){
+  vUv = aPos;
+  gl_Position = vec4(aPos.x * 2.0 - 1.0, 1.0 - aPos.y * 2.0, 0.0, 1.0);
+}`;
+const mainFS = H + `
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uComp, uCtrl;
+uniform vec2 uCover, uCamCenter, uPar, uShake, uRhythmDisp;
+uniform float uZoom, uT, uLoop, uBreath, uJiggle, uJigglePhase, uFlutter, uHasMotion, uHasJiggle, uFitMode;
+uniform vec3 uET;
+uniform float uSat, uVig, uGlow, uFlash;
+uniform vec2 uBlushCenter, uBlushRad;
+uniform float uBlushAmt;
+
+float qw(float w){ float n = max(1.0, floor(w * uLoop / 6.2831853 + 0.5)); return n * 6.2831853 / uLoop; }
+vec3 grade(vec3 c, vec3 et, float sat){
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  return mix(vec3(l), c, sat) * et;
+}
+
+void main(){
+  // 鏡頭 cover/fit + zoom + pan + shake
+  vec2 s = (vUv - 0.5) * uCover / uZoom + uCamCenter + uShake;
+  // cover 模式保留微幅安全邊界；fit 模式保留完整畫面並在邊緣用柔焦暗底填補
+  float padScale = uFitMode > 0.5 ? 1.0 : 1.045;
+  vec2 uv = (s - 0.5) / padScale + 0.5;
+
+  // 若為 fit 模式且超出圖框外，畫等比 cover（不拉伸）的 9 點重度柔焦暗化延伸背景＋暗角
+  if (uFitMode > 0.5 && (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)) {
+    vec2 bgCover = vec2(1.0 / max(1.0, uCover.x), 1.0 / max(1.0, uCover.y));
+    vec2 b0 = (vUv - 0.5) * bgCover + 0.5;
+    vec2 bUv = clamp(vec2(b0.x, 1.0 - b0.y), 0.04, 0.96);
+    vec3 bg = texture(uComp, bUv).rgb * 0.20;
+    vec2 r1 = vec2(0.028, 0.028), r2 = vec2(0.056, 0.056);
+    bg += (texture(uComp, clamp(bUv + vec2(r1.x, 0.0), 0.01, 0.99)).rgb + texture(uComp, clamp(bUv - vec2(r1.x, 0.0), 0.01, 0.99)).rgb +
+           texture(uComp, clamp(bUv + vec2(0.0, r1.y), 0.01, 0.99)).rgb + texture(uComp, clamp(bUv - vec2(0.0, r1.y), 0.01, 0.99)).rgb) * 0.12;
+    bg += (texture(uComp, clamp(bUv + r2, 0.01, 0.99)).rgb + texture(uComp, clamp(bUv - r2, 0.01, 0.99)).rgb +
+           texture(uComp, clamp(bUv + vec2(r2.x, -r2.y), 0.01, 0.99)).rgb + texture(uComp, clamp(bUv + vec2(-r2.x, r2.y), 0.01, 0.99)).rgb) * 0.08;
+    float edgeFade = 1.0 - 0.45 * smoothstep(0.25, 0.95, length(vUv - 0.5));
+    bg = grade(bg, uET * 0.28 * edgeFade, uSat * 0.65);
+    if (uFlash > 0.001) bg = mix(bg, vec3(1.0, 0.97, 0.99), clamp(uFlash * 0.55, 0.0, 0.6));
+    o = vec4(bg, 1.0);
+    return;
+  }
+
+  // 讀取控制圖（R=motion, G=jiggle, B=depth）
+  vec3 ctrl = texture(uCtrl, clamp(uv, 0.0, 1.0)).rgb;
+  float depth = ctrl.b;
+  uv += uPar * (depth - 0.45) * 0.015;
+
+  // 呼吸（以畫面下方為支點柔和伸展）
+  uv.y = 1.0 + (uv.y - 1.0) / uBreath;
+
+  // 律動位移（整圖柔和帶動，越靠近畫面中心越明顯）
+  float bodyMask = 0.65 + 0.35 * (1.0 - smoothstep(0.1, 0.75, length(uv - vec2(0.5, 0.55))));
+  uv -= uRhythmDisp * bodyMask;
+
+  // 局部彈性晃動（jiggle_mask 白色區域：相位延遲的軟彈形變）
+  if (uHasJiggle > 0.5 && ctrl.g > 0.005) {
+    float jw = ctrl.g * uJiggle;
+    float jx = sin(uJigglePhase * 1.0 + uv.y * 8.0) * 0.006 * jw;
+    float jy = (cos(uJigglePhase) * 0.014 + sin(uJigglePhase * 2.0) * 0.004) * jw;
+    uv += vec2(jx, jy);
+  }
+
+  // 髮絲／衣物微擺（motion_mask 白色區域）
+  if (uHasMotion > 0.5 && ctrl.r > 0.005) {
+    float mw = ctrl.r * uFlutter;
+    uv.x += (sin(uT * qw(1.2) + uv.y * 16.0 + uv.x * 9.0) * 0.0036 + sin(uT * qw(2.1) + uv.y * 28.0) * 0.0012) * mw;
+    uv.y += sin(uT * qw(0.9) + uv.x * 13.0) * 0.0014 * mw;
+  }
+
+  // 注意：FBO 紋理在 WebGL 中 Y 軸朝上，需翻轉 V
+  vec2 fboUv = clamp(vec2(uv.x, 1.0 - uv.y), 0.001, 0.999);
+  vec3 col = texture(uComp, fboUv).rgb;
+
+  // 膚色感應柔霧泛紅（直接鎖定同源 uv 並過濾非膚色像素，側臉／俯仰角／瀏海遮蓋皆自然貼皮不漂移）
+  if (uBlushAmt > 0.001) {
+    vec2 bd = (uv - uBlushCenter) / max(vec2(0.025), uBlushRad);
+    float falloff = exp(-dot(bd, bd) * 1.4);
+    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+    float skin = smoothstep(0.24, 0.56, lum) * smoothstep(0.30, 0.64, col.r) * smoothstep(0.01, 0.12, col.r - col.b);
+    float b = clamp(falloff * skin * uBlushAmt, 0.0, 0.72);
+    vec3 flushed = col * vec3(1.06, 0.74, 0.78) + vec3(0.09, 0.01, 0.02);
+    col = mix(col, flushed, b);
+  }
+
+  // 夢幻柔光（簡易 4 向取樣）
+  if (uGlow > 0.005) {
+    vec2 px = vec2(0.0035, 0.0035 * (uCover.x / max(0.01, uCover.y)));
+    vec3 blur = (
+      texture(uComp, clamp(fboUv + vec2(px.x, 0.0), 0.0, 1.0)).rgb +
+      texture(uComp, clamp(fboUv - vec2(px.x, 0.0), 0.0, 1.0)).rgb +
+      texture(uComp, clamp(fboUv + vec2(0.0, px.y), 0.0, 1.0)).rgb +
+      texture(uComp, clamp(fboUv - vec2(0.0, px.y), 0.0, 1.0)).rgb
+    ) * 0.25;
+    col = mix(col, max(col, blur * 1.12), uGlow);
+  }
+
+  col = grade(col, uET, uSat);
+
+  // 暗角
+  vec2 cc = vUv - 0.5;
+  col *= 1.0 - uVig * smoothstep(0.32, 0.95, length(cc * vec2(1.0, 1.18)));
+
+  // 高潮／演出閃白
+  if (uFlash > 0.001) {
+    col = mix(col, vec3(1.0, 0.97, 0.99), clamp(uFlash, 0.0, 0.92));
+  }
+  o = vec4(col, 1.0);
+}`;
+
+/* Pass 3: 氛圍粒子（含愛心光點） */
+const partVS = H + `
+in vec2 aPos; in vec4 aA; in vec4 aB; in vec4 aC;
+uniform vec2 uRes;
+out vec2 vP; out float vAlpha; out vec3 vCol;
+void main(){
+  vec2 c = aPos * 2.0 - 1.0; vP = c;
+  vec2 px = vec2(c.x * aA.z, c.y * aA.w);
+  float ca = cos(aB.x), sa = sin(aB.x);
+  px = vec2(ca * px.x - sa * px.y, sa * px.x + ca * px.y);
+  vec2 p = aA.xy * uRes + px;
+  gl_Position = vec4(p.x / uRes.x * 2.0 - 1.0, 1.0 - p.y / uRes.y * 2.0, 0.0, 1.0);
+  vAlpha = aB.y; vCol = aC.rgb;
+}`;
+const partFS = H + `
+in vec2 vP; in float vAlpha; in vec3 vCol;
+uniform int uShape; uniform int uAdd;
+out vec4 o;
+void main(){
+  vec2 p = vP;
+  float a = 0.0;
+  if (uShape == 0) {
+    a = pow(clamp(1.0 - length(p), 0.0, 1.0), 2.2);
+  } else if (uShape == 1) {
+    vec2 q = vec2(p.x * 0.95, p.y * 1.45);
+    float d = length(q - vec2(-0.1, 0.0));
+    float notch = smoothstep(0.18, 0.0, abs(q.y)) * smoothstep(0.42, 0.95, q.x);
+    a = smoothstep(1.0, 0.72, d) * (1.0 - 0.9 * notch);
+  } else if (uShape == 2) {
+    a = pow(clamp(1.0 - length(p), 0.0, 1.0), 1.8);
+  } else if (uShape == 3) {
+    float r = length(p);
+    a = (1.0 - smoothstep(0.78, 1.0, r)) * (0.55 + 0.45 * smoothstep(0.5, 0.95, r));
+  } else if (uShape == 4) {
+    // 柔光愛心
+    vec2 q = vec2(p.x, -p.y + 0.15) * 1.25;
+    float x2 = q.x * q.x;
+    float y2 = q.y - sqrt(abs(q.x)) * 0.72;
+    float d = x2 + y2 * y2;
+    a = smoothstep(0.65, 0.28, d);
+  } else if (uShape == 5) {
+    // 細長光條（火花／雨）：沿本地 x 軸，頭亮尾暗
+    float body = smoothstep(1.0, 0.55, abs(p.x)) * smoothstep(0.22, 0.0, abs(p.y));
+    a = body * (0.35 + 0.65 * smoothstep(-1.0, 0.9, p.x));
+  } else if (uShape == 6) {
+    // 碎片（不規則三角）
+    float d = abs(p.x) * 1.05 + abs(p.y + 0.12 * p.x) * 1.7;
+    a = 1.0 - smoothstep(0.66, 0.9, d);
+  }
+  a = clamp(a, 0.0, 1.0) * vAlpha;
+  o = (uAdd == 1) ? vec4(vCol * a, 1.0) : vec4(vCol * a, a);
+}`;
+
+const progs = {
+  patch: makeProgram(patchVS, patchFS),
+  main: makeProgram(quadVS, mainFS),
+  part: makeProgram(partVS, partFS),
+};
+
+// 幾何 VAO
+const quadVAO = gl.createVertexArray(); gl.bindVertexArray(quadVAO);
+const quadBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+const instBuf = gl.createBuffer();
+const instVAO = gl.createVertexArray(); gl.bindVertexArray(instVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+for (let k = 0; k < 3; k++) {
+  gl.enableVertexAttribArray(1 + k);
+  gl.vertexAttribPointer(1 + k, 4, gl.FLOAT, false, 48, k * 16);
+  gl.vertexAttribDivisor(1 + k, 1);
+}
+gl.bindVertexArray(quadVAO);
+
+function loadImage(src) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => rej(new Error("圖片載入失敗"));
+    im.src = src;
+  });
+}
+function makeTex(img, premultiply, mip) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  if (mip) gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function makeDefaultCtrl() {
+  const c = document.createElement("canvas"); c.width = 4; c.height = 64;
+  const g = c.getContext("2d"), im = g.createImageData(4, 64);
+  for (let y = 0; y < 64; y++) {
+    const b = Math.round(255 * (0.15 + 0.7 * y / 63));
+    for (let x = 0; x < 4; x++) {
+      const i = (y * 4 + x) * 4;
+      im.data[i] = 0; im.data[i + 1] = 0; im.data[i + 2] = b; im.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(im, 0, 0);
+  return c;
+}
+function makeFBO(w, h) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { tex, fb, w, h };
+}
+
+/* ================= 粒子產生 ================= */
+function hf(a, b, c) {
+  let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(c, 2246822519) + Math.imul(SEED, 1013904223)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h = (h ^ (h >>> 16)) >>> 0;
+  return h / 4294967296;
+}
+const partSeeds = [];
+for (let i = 0; i < 80; i++) {
+  partSeeds.push({
+    id: i, o: hf(i, 11, 1), x0: hf(i, 11, 2), y0: hf(i, 11, 3),
+    sz: hf(i, 11, 4), ci: hf(i, 11, 5), wob: hf(i, 11, 6), ang: hf(i, 11, 7) * TAU,
+    spin: (hf(i, 11, 8) - 0.5) * 1.4, life: 10 + hf(i, 11, 9) * 10,
+  });
+}
+
+/* ================= 眨眼時間表 ================= */
+const rng32 = (a) => () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const blinkTimes = (() => {
+  const r = rng32(SEED * 13 + 3), arr = [];
+  let x = 1.4 + r() * 1.8;
+  while (x < PERIOD - 0.5) { arr.push(x); x += 2.6 + r() * 3.2; }
+  return arr;
+})();
+
+/* ================= 主迴圈 ================= */
+const tex = {};
+let compFBO = null, W = 0, H2 = 0, cover = [1, 1];
+let moodCur = null, rhythmPhase = 0, jigglePhase = 0, breathPhase = 0;
+let lastT = null, fpsAcc = 0, fpsN = 0;
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const iw = Math.max(2, innerWidth || canvas.clientWidth || 1280);
+  const ih = Math.max(2, innerHeight || canvas.clientHeight || 720);
+  W = Math.min(Math.round(iw * dpr), 2560);
+  H2 = Math.max(2, Math.round(W * ih / iw));
+  canvas.width = W; canvas.height = H2;
+  const sa = W / H2;
+  if (state.fitMode === "fit") {
+    cover = sa > CFG.aspect ? [sa / CFG.aspect, 1] : [1, CFG.aspect / sa];
+  } else {
+    cover = sa > CFG.aspect ? [1, CFG.aspect / sa] : [sa / CFG.aspect, 1];
+  }
+}
+addEventListener("resize", resize);
+
+function bindTex(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
+function drawQuad() { gl.bindVertexArray(quadVAO); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+
+function updateSim(t, dt, fixed) {
+  // 1. 差分平滑淡入淡出
+  for (const l of (CFG.layers || [])) {
+    const target = isLayerActive(l) ? 1 : 0;
+    if (fixed) layerAlpha[l.key] = target;
+    else {
+      const k = Math.min(1, dt * 7.5);
+      layerAlpha[l.key] = lerp(layerAlpha[l.key], target, k);
+      if (Math.abs(layerAlpha[l.key] - target) < 0.002) layerAlpha[l.key] = target;
+    }
+  }
+  // 2. 氣氛平滑插值
+  const m = MOODS[state.mood] || MOODS.indoor_night;
+  if (!moodCur || fixed) moodCur = JSON.parse(JSON.stringify(m));
+  else {
+    const k = Math.min(1, dt * 3.0);
+    for (const f of ["exp", "sat", "vig", "glow"]) moodCur[f] = lerp(moodCur[f], m[f], k);
+    moodCur.tint = moodCur.tint.map((v, i) => lerp(v, m.tint[i], k));
+  }
+  // 3. 鏡頭平滑追蹤
+  if (fixed) {
+    state.camCur.x = state.camTarget.x;
+    state.camCur.y = state.camTarget.y;
+    state.camCur.zoom = state.camTarget.zoom;
+  } else {
+    const k = Math.min(1, dt * 5.0);
+    state.camCur.x = lerp(state.camCur.x, state.camTarget.x, k);
+    state.camCur.y = lerp(state.camCur.y, state.camTarget.y, k);
+    state.camCur.zoom = lerp(state.camCur.zoom, state.camTarget.zoom, k);
+  }
+  // 4. 呼吸／律動／彈性相位
+  const boost = 1 + fx.climaxBoost * 0.85;
+  const hz = RHYTHM_HZ[state.rhythm] || 0;
+  if (fixed) {
+    breathPhase = qf((TAU / 3.8) * state.breathRate) * t;
+    rhythmPhase = hz > 0 ? qf(TAU * hz) * t : 0;
+    jigglePhase = rhythmPhase - 0.55;
+  } else {
+    breathPhase += (TAU / 3.8) * state.breathRate * boost * dt;
+    rhythmPhase += TAU * hz * dt;
+    jigglePhase += TAU * (hz > 0 ? hz : 0.45 * state.breathRate) * dt;
+    // 衰減演出特效
+    if (fx.flash > 0) {
+      fx.flashPhase += dt * 7.0;
+      fx.flash = Math.max(0, fx.flash - dt * 1.15);
+    }
+    if (fx.shake > 0) fx.shake = Math.max(0, fx.shake - dt * 2.2);
+    if (fx.punch > 0) fx.punch = Math.max(0, fx.punch - dt * 2.4);
+    if (fx.climaxBoost > 0) fx.climaxBoost = Math.max(0, fx.climaxBoost - dt * 0.45);
+  }
+  // 5. AVG 打字機更新
+  if (!fixed && state.mode === "avg" && SCRIPT.length) {
+    if (avg.typing) {
+      avg.shown += dt * 34;
+      if (avg.shown >= avg.fullText.length) {
+        avg.shown = avg.fullText.length;
+        avg.typing = false;
+        avg.talking = false;
+      }
+      syncAvgBox();
+    } else if (state.autoPlay) {
+      avg.autoWait += dt;
+      if (avg.autoWait > 2.4) advanceAvg();
+    }
+  }
+}
+
+function render(t) {
+  const uT = t % PERIOD;
+  gl.disable(gl.DEPTH_TEST);
+
+  // ── Pass 1: 離屏合成底圖＋啟用的差分局部層＋眼口 ──
+  gl.bindFramebuffer(gl.FRAMEBUFFER, compFBO.fb);
+  gl.viewport(0, 0, compFBO.w, compFBO.h);
+  gl.disable(gl.BLEND);
+  gl.useProgram(progs.patch.p);
+  const pu = progs.patch.u;
+  bindTex(0, tex.base);
+  gl.uniform1i(pu.uTex, 0);
+  gl.uniform4f(pu.uRect, 0, 0, 1, 1);
+  gl.uniform1f(pu.uAlpha, 1.0);
+  drawQuad();
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  for (const l of (CFG.layers || [])) {
+    const a = (layerAlpha[l.key] || 0) * (l.opacity != null ? l.opacity : 1);
+    if (a <= 0.002 || !tex[l.key]) continue;
+    bindTex(0, tex[l.key]);
+    gl.uniform4f(pu.uRect, l.rect[0], l.rect[1], l.rect[2], l.rect[3]);
+    gl.uniform1f(pu.uAlpha, a);
+    drawQuad();
+  }
+  // 眨眼
+  if (CFG.face && CFG.face.eyes && tex[CFG.face.eyes.key] && state.blink && !isBlinkSuppressed()) {
+    let closed = false;
+    for (const bt of blinkTimes) { if (uT >= bt && uT < bt + 0.13) { closed = true; break; } }
+    if (closed) {
+      const r = CFG.face.eyes.rect;
+      bindTex(0, tex[CFG.face.eyes.key]);
+      gl.uniform4f(pu.uRect, r[0], r[1], r[2], r[3]);
+      gl.uniform1f(pu.uAlpha, 1.0);
+      drawQuad();
+    }
+  }
+  // 說話嘴型
+  const isTalking = state.talk || (state.mode === "avg" && avg.talking);
+  if (CFG.face && CFG.face.mouth && tex[CFG.face.mouth.key] && isTalking) {
+    if (Math.floor(t / 0.14) % 2 === 0) {
+      const r = CFG.face.mouth.rect;
+      bindTex(0, tex[CFG.face.mouth.key]);
+      gl.uniform4f(pu.uRect, r[0], r[1], r[2], r[3]);
+      gl.uniform1f(pu.uAlpha, 1.0);
+      drawQuad();
+    }
+  }
+
+  // ── Pass 2: 主畫面統一形變與後製 ──
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, W, H2);
+  gl.disable(gl.BLEND);
+  gl.useProgram(progs.main.p);
+  const mu = progs.main.u;
+  bindTex(0, compFBO.tex);
+  bindTex(1, tex.ctrl);
+  gl.uniform1i(mu.uComp, 0);
+  gl.uniform1i(mu.uCtrl, 1);
+  gl.uniform2f(mu.uCover, cover[0], cover[1]);
+  gl.uniform2f(mu.uCamCenter, state.camCur.x, state.camCur.y);
+
+  const flashPulse = fx.flash > 0 ? fx.flash * (0.65 + 0.35 * Math.abs(Math.sin(fx.flashPhase))) : 0;
+  const zoomEff = state.camCur.zoom * (1 + flashPulse * 0.025) * (1 + fx.punch * 0.14);
+  gl.uniform1f(mu.uZoom, zoomEff);
+
+  const parX = state.autoCam ? (Math.sin(qf(0.18) * t) * 0.35 + mouse.x * 0.35) : 0;
+  const parY = state.autoCam ? (Math.cos(qf(0.14) * t) * 0.25 + mouse.y * 0.25) : 0;
+  gl.uniform2f(mu.uPar, parX, parY);
+
+  const shX = fx.shake > 0 ? Math.sin(t * 58.0) * 0.011 * fx.shake : 0;
+  const shY = fx.shake > 0 ? Math.cos(t * 71.0) * 0.011 * fx.shake : 0;
+  gl.uniform2f(mu.uShake, shX, shY);
+
+  const brAmp = state.breathe ? (0.0055 * (1 + fx.climaxBoost * 0.9)) : 0;
+  const breathe = 1.0 + brAmp * (0.5 - 0.5 * Math.cos(breathPhase));
+  gl.uniform1f(mu.uBreath, breathe);
+
+  // 非對稱律動波形（前推較快、回拉柔和）
+  let rx = 0, ry = 0;
+  if (state.rhythm > 0) {
+    const wave = Math.sin(rhythmPhase) + 0.22 * Math.sin(rhythmPhase * 2.0 - 0.4);
+    const rad = state.rhythmAngle * Math.PI / 180;
+    const amp = state.rhythmAmp * (0.7 + 0.12 * state.rhythm);
+    rx = Math.cos(rad) * wave * amp;
+    ry = Math.sin(rad) * wave * amp;
+  }
+  gl.uniform2f(mu.uRhythmDisp, rx, ry);
+  frameXform.zoom = zoomEff;
+  frameXform.parX = parX;
+  frameXform.parY = parY;
+  frameXform.shX = shX;
+  frameXform.shY = shY;
+  frameXform.breathe = breathe;
+  frameXform.rx = rx;
+  frameXform.ry = ry;
+
+  const jDrive = state.jiggle * ((state.rhythm > 0 ? 0.55 + 0.22 * state.rhythm : 0.22) + fx.climaxBoost * 0.7);
+  gl.uniform1f(mu.uJiggle, jDrive);
+  gl.uniform1f(mu.uJigglePhase, jigglePhase);
+  gl.uniform1f(mu.uFlutter, state.flutter);
+  gl.uniform1f(mu.uHasMotion, (CFG.ctrl && CFG.ctrl.motion) ? 1 : 0);
+  gl.uniform1f(mu.uHasJiggle, (CFG.ctrl && CFG.ctrl.jiggle) ? 1 : 0);
+  gl.uniform1f(mu.uFitMode, state.fitMode === "fit" ? 1 : 0);
+  gl.uniform1f(mu.uT, uT);
+  gl.uniform1f(mu.uLoop, PERIOD);
+
+  const et = moodCur.tint.map((v) => v * moodCur.exp);
+  gl.uniform3f(mu.uET, et[0], et[1], et[2]);
+  gl.uniform1f(mu.uSat, moodCur.sat);
+  gl.uniform1f(mu.uVig, moodCur.vig);
+  gl.uniform1f(mu.uGlow, moodCur.glow);
+  gl.uniform1f(mu.uFlash, flashPulse);
+  // 驅動膚色感應柔霧泛紅（直接從目前啟用的 blush 特效算強度與中心／半徑）
+  let bAmt = 0, bCx = 0.5, bCy = 0.35, bRx = 0.08, bRy = 0.055;
+  const nowS = performance.now() / 1000;
+  for (let i = fxList.length - 1; i >= 0; i--) {
+    const fe = fxList[i];
+    if (fe.type !== "blush" || fe.style === "lines") continue;
+    const fp = (nowS - fe.t0) / (fe.dur || FX2.blush.dur);
+    if (fp < 0 || fp >= 1) continue;
+    const lv = clamp(fe.level != null ? Number(fe.level) : 2, 1, 3);
+    const env = fxSmooth(0, 0.16, fp) * (1 - fxSmooth(0.76, 1.0, fp));
+    const amt = (0.34 + 0.18 * lv) * env;
+    if (amt > bAmt) {
+      bAmt = amt;
+      const fb = d0.face_box;
+      bCx = fe.ax != null ? fe.ax : (Array.isArray(fb) ? (Number(fb[0]) + Number(fb[2])) * 0.5 : 0.5);
+      bCy = fe.ay != null ? fe.ay : (Array.isArray(fb) ? Number(fb[1]) + (Number(fb[3]) - Number(fb[1])) * 0.58 : 0.35);
+      const sc = state.fxScale || 1.0;
+      if (Array.isArray(fb) && fb.length >= 4) {
+        bRx = clamp((Number(fb[2]) - Number(fb[0])) * 0.48 * sc, 0.03, 0.22);
+        bRy = clamp((Number(fb[3]) - Number(fb[1])) * 0.28 * sc, 0.025, 0.16);
+      } else {
+        bRx = clamp((fe.radius || 0.06) * 1.45 * sc, 0.03, 0.22);
+        bRy = clamp((fe.radius || 0.06) * 0.95 * sc, 0.025, 0.16);
+      }
+    }
+  }
+  if (mu.uBlushCenter) gl.uniform2f(mu.uBlushCenter, bCx, bCy);
+  if (mu.uBlushRad) gl.uniform2f(mu.uBlushRad, bRx, bRy);
+  if (mu.uBlushAmt) gl.uniform1f(mu.uBlushAmt, bAmt);
+  drawQuad();
+
+  // ── Pass 3: 氛圍粒子 ──
+  const pt = PARTICLES[state.particle];
+  if (pt && pt.shape >= 0 && pt.count > 0) {
+    const arr = [];
+    const pxs = H2 / 1080;
+    for (let i = 0; i < Math.min(pt.count, partSeeds.length); i++) {
+      const s = partSeeds[i];
+      const n = Math.max(1, Math.round(PERIOD / s.life));
+      const L = PERIOD / n;
+      const u = (t / L + s.o);
+      const ph = u - Math.floor(u);
+      const env = Math.sin(ph * Math.PI);
+      const x = (s.x0 + Math.sin(ph * TAU * 2 + s.wob * 6) * 0.035 * (pt.wob != null ? pt.wob : 1) + 1) % 1;
+      let y = (s.y0 + pt.vy * ph * L) % 1;
+      if (y < 0) y += 1;
+      const sz = (pt.size[0] + s.sz * (pt.size[1] - pt.size[0])) * pxs;
+      const col = pt.cols[Math.floor(s.ci * pt.cols.length) % pt.cols.length];
+      arr.push(x, y, sz, sz, pt.ang != null ? pt.ang + (s.ang - 3.14) * 0.02 : s.ang + s.spin * ph * L, pt.alpha * env, 1, 0, col[0], col[1], col[2], 1);
+    }
+    if (arr.length) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, pt.add ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(progs.part.p);
+      gl.uniform2f(progs.part.u.uRes, W, H2);
+      gl.uniform1i(progs.part.u.uShape, pt.shape);
+      gl.uniform1i(progs.part.u.uAdd, pt.add);
+      gl.bindVertexArray(instVAO);
+      gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, Float32Array.from(arr), gl.DYNAMIC_DRAW);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, arr.length / 12);
+      gl.bindVertexArray(quadVAO);
+    }
+  }
+}
+
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+}
+
+function frame(now) {
+  const t = FIXED_T !== null ? FIXED_T : now / 1000;
+  if (FIXED_T === null && performance.now() / 1000 < holdUntil) { lastT = t; fxDraw(); requestAnimationFrame(frame); return; }   // 定格
+  const dt = lastT === null ? 0.016 : Math.min(0.05, Math.max(0, t - lastT));
+  lastT = t;
+  if (W < 2 || H2 < 2) resize();
+  updateSim(t, dt, FIXED_T !== null);
+  render(t);
+  fxDraw();
+  if (wantShot) { wantShot = false; canvas.toBlob((b) => download(b, (CFG.id || "cg") + ".png")); }
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc > 0.5) {
+    if (fpsEl) fpsEl.textContent = Math.round(fpsN / fpsAcc) + " fps";
+    fpsAcc = 0; fpsN = 0;
+  }
+  requestAnimationFrame(frame);
+}
+
+/* 外部渲染與自動化控制接口（相容 render.py） */
+window.__renderAt = (t, type, q) => {
+  updateSim(t, 0, true);
+  render(t);
+  return canvas.toDataURL(type || "image/png", q);
+};
+window.__setState = (o) => {
+  if (!o) return;
+  if (o.groups) {
+    for (const [gid, val] of Object.entries(o.groups)) {
+      const g = (CFG.groups || []).find((x) => x.id === gid);
+      if (!g) continue;
+      state.groups[gid] = g.mode === "multi" ? new Set(Array.isArray(val) ? val : [val]) : val;
+    }
+  }
+  if (o.camera) setCamera(o.camera);
+  if (o.mood && MOODS[o.mood]) state.mood = o.mood;
+  if (o.particle && PARTICLES[o.particle]) state.particle = o.particle;
+  if (o.rhythm != null) state.rhythm = clamp(Number(o.rhythm), 0, 4);
+  if (o.mode) setMode(o.mode);
+  syncPanel();
+};
+window.__applyStep = applyStep;
+window.__triggerClimax = triggerClimax;
+
+(async () => {
+  const keys = Object.keys(ASSETS).filter((k) => ASSETS[k]);
+  const imgs = await Promise.all(keys.map((k) => loadImage(ASSETS[k])));
+  const map = {};
+  keys.forEach((k, i) => { map[k] = imgs[i]; });
+
+  tex.base = makeTex(map.base, false, false);
+  if (SCENES) for (const sc of SCENES) if (map[sc.base_key]) tex[sc.base_key] = makeTex(map[sc.base_key], false, false);
+  tex.ctrl = makeTex(map.ctrl || makeDefaultCtrl(), false, false);
+  for (const l of (CFG.layers || [])) {
+    if (map[l.key]) tex[l.key] = makeTex(map[l.key], true, false);
+  }
+  for (const fk of ["eyes", "mouth"]) {
+    const f = CFG.face && CFG.face[fk];
+    if (f && map[f.key]) tex[f.key] = makeTex(map[f.key], true, false);
+  }
+  if (SUBJ) for (const a of SUBJ.actors) for (const pz of a.poses) if (map[pz.key]) ACTORS[a.id].imgs[pz.id] = map[pz.key];
+  compFBO = makeFBO(CFG.width, CFG.height);
+  resize();
+  window.__ready = true;
+  if (!MANUAL) requestAnimationFrame(frame);
+})().catch((e) => {
+  console.error(e);
+  showErr("載入失敗：" + e.message);
+});
+</script>
+</body>
+</html>

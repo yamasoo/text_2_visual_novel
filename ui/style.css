@@ -118,6 +118,10 @@ code { font: 12px var(--mono); background: var(--side); padding: 0 4px; border-r
 .shell-nav .nav-group { margin-top: .45rem; padding: .55rem .75rem .2rem; border-top: 1px solid var(--line); font-weight: 600; }
 .shell-nav .nav-group:first-child { margin-top: 0; padding-top: .25rem; border-top: none; }
 .shell-nav .nav-item.active { box-shadow: inset 3px 0 0 var(--accent); }
+/* 側邊欄字級：群組標題小而淡、項目一律同一字級（原本標題粗體、項目又更大，層次像反過來；全形括號前後也會多出空白） */
+.shell-nav .nav-group { font-weight: 500; font-size: .75rem; letter-spacing: .08em; color: var(--fg-faint); }
+.shell-nav .nav-item { font-size: .95rem; line-height: 1.35; font-variant-east-asian: proportional-width; font-feature-settings: "halt" 1; }
+.shell-nav .nav-item.active { font-weight: 600; }
 
 /* 左名單＋右詳情（角色與外觀） */
 .master-detail { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; align-items: start; }
@@ -169,3 +173,52 @@ code { font: 12px var(--mono); background: var(--side); padding: 0 4px; border-r
 
 /* 避免 .chip / .row / .stack 的 display:flex 蓋掉 HTML [hidden] */
 [hidden] { display: none !important; }
+
+/* ---------- 全站可摺疊區塊與功能色系統 ---------- */
+details.fold {
+  padding: 0;
+  overflow: hidden;
+  border-left-width: 4px;
+}
+details.fold > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--side) 75%, transparent);
+  user-select: none;
+}
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before {
+  content: "▸";
+  font-size: 11px;
+  opacity: .7;
+  transition: transform .15s ease;
+}
+details.fold[open] > summary::before { transform: rotate(90deg); }
+details.fold[open] > summary { border-bottom: 1px solid var(--line); }
+details.fold > .fold-body { padding: 12px 16px 14px; }
+
+/* 功能區分色條（藍=主操作/素材、紫=AI/規劃、橘=出圖/ComfyUI、綠=輸出/匯出、玫瑰=NSFW、灰=系統） */
+.tone-main  { border-left: 4px solid #2d7dd2 !important; }
+.tone-ai    { border-left: 4px solid #7c4dff !important; }
+.tone-gen   { border-left: 4px solid #e67e22 !important; }
+.tone-out   { border-left: 4px solid #27ae60 !important; }
+.tone-adult { border-left: 4px solid #e84393 !important; }
+.tone-sys   { border-left: 4px solid #6c7a89 !important; }
+
+/* 語意功能按鈕色 */
+button.primary { background: #2d7dd2; color: #fff; border-color: #2d7dd2; }
+button.primary:hover { background: #2468b2; border-color: #2468b2; }
+button.gen     { background: #e67e22; color: #fff; border-color: #e67e22; }
+button.gen:hover { background: #cf6d17; border-color: #cf6d17; }
+button.ok      { background: #27ae60; color: #fff; border-color: #27ae60; }
+button.ok:hover { background: #219150; border-color: #219150; }
+button.danger  { background: transparent; color: #d63031; border-color: #d63031; }
+button.danger:hover { background: #d63031; color: #fff; }
+button.adult   { background: #d63384; color: #fff; border-color: #d63384; }
+button.adult:hover { background: #b8286f; border-color: #b8286f; }

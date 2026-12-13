@@ -1,0 +1,3028 @@
+{
+ "id": "94ed5ae7-99d7-420e-bb3c-c6e987a0ab09",
+ "revision": 0,
+ "last_node_id": 131,
+ "last_link_id": 157,
+ "nodes": [
+  {
+   "id": 62,
+   "type": "CombinedWildcardPrompt",
+   "pos": [
+    -622.1820455075162,
+    -291.1641533229684
+   ],
+   "size": [
+    275.7193359375,
+    243.984375
+   ],
+   "flags": {
+    "collapsed": false
+   },
+   "order": 2,
+   "mode": 0,
+   "properties": {
+    "aux_id": "yamasoo/ComfyUI-personal",
+    "ver": "8ee0385abb495c68bd16dbe720a6ed5d4c9f09a6",
+    "Node name for S&R": "CombinedWildcardPrompt",
+    "ue_properties": {
+     "widget_ue_connectable": {
+      "text": true,
+      "seed": true,
+      "wildcard_directory": true,
+      "yaml_file": true
+     },
+     "version": "7.5.2",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "inputs": [
+    {
+     "localized_name": "text",
+     "name": "text",
+     "type": "STRING",
+     "widget": {
+      "name": "text"
+     },
+     "link": 72
+    },
+    {
+     "localized_name": "seed",
+     "name": "seed",
+     "type": "INT",
+     "widget": {
+      "name": "seed"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "wildcard_directory",
+     "name": "wildcard_directory",
+     "shape": 7,
+     "type": "STRING",
+     "widget": {
+      "name": "wildcard_directory"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "yaml_file",
+     "name": "yaml_file",
+     "shape": 7,
+     "type": "STRING",
+     "widget": {
+      "name": "yaml_file"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "prompt",
+     "name": "prompt",
+     "type": "STRING",
+     "links": [
+      141
+     ]
+    }
+   ],
+   "widgets_values": [
+    "",
+    877001035180228,
+    "randomize",
+    "I:\\sd-webui-forge-neo\\extensions\\sd-dynamic-prompts\\wildcards",
+    ""
+   ],
+   "widgets_values_named": {
+    "text": "",
+    "seed": 877001035180228,
+    "control_after_generate": "randomize",
+    "wildcard_directory": "I:\\sd-webui-forge-neo\\extensions\\sd-dynamic-prompts\\wildcards",
+    "yaml_file": ""
+   }
+  },
+  {
+   "id": 63,
+   "type": "StringConcatenator",
+   "pos": [
+    -1157.9348008936984,
+    -50.39052525663237
+   ],
+   "size": [
+    476.71875,
+    740
+   ],
+   "flags": {
+    "collapsed": false
+   },
+   "order": 0,
+   "mode": 0,
+   "properties": {
+    "aux_id": "yamasoo/ComfyUI-personal",
+    "ver": "8ee0385abb495c68bd16dbe720a6ed5d4c9f09a6",
+    "Node name for S&R": "StringConcatenator",
+    "ue_properties": {
+     "widget_ue_connectable": {
+      "text1": true,
+      "text2": true,
+      "text3": true,
+      "text4": true,
+      "text5": true,
+      "separator": true
+     },
+     "version": "7.5.2",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "inputs": [
+    {
+     "localized_name": "text1",
+     "name": "text1",
+     "type": "STRING",
+     "widget": {
+      "name": "text1"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "text2",
+     "name": "text2",
+     "type": "STRING",
+     "widget": {
+      "name": "text2"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "text3",
+     "name": "text3",
+     "type": "STRING",
+     "widget": {
+      "name": "text3"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "text4",
+     "name": "text4",
+     "type": "STRING",
+     "widget": {
+      "name": "text4"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "text5",
+     "name": "text5",
+     "type": "STRING",
+     "widget": {
+      "name": "text5"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "separator",
+     "name": "separator",
+     "type": "STRING",
+     "widget": {
+      "name": "separator"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "concatenated_text",
+     "name": "concatenated_text",
+     "type": "STRING",
+     "links": [
+      72
+     ]
+    }
+   ],
+   "widgets_values": [
+    "newest, score_7_up, masterpiece, best quality, ultra detai illustration\n",
+    "__hololive_name__",
+    "laying on the bed",
+    "",
+    "wide shot, detailed background, beautiful lighting",
+    ","
+   ],
+   "widgets_values_named": {
+    "text1": "newest, score_7_up, masterpiece, best quality, ultra detai illustration\n",
+    "text2": "__hololive_name__",
+    "text3": "laying on the bed",
+    "text4": "",
+    "text5": "wide shot, detailed background, beautiful lighting",
+    "separator": ","
+   },
+   "color": "#332922",
+   "bgcolor": "#593930"
+  },
+  {
+   "id": 57,
+   "type": "f2fdebf6-dfaf-43b6-9eb2-7f70613cfdc1",
+   "pos": [
+    -206.65991384835002,
+    -429.1524721574947
+   ],
+   "size": [
+    384.453125,
+    440
+   ],
+   "flags": {},
+   "order": 3,
+   "mode": 0,
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.3.73",
+    "enableTabs": false,
+    "tabWidth": 65,
+    "tabXOffset": 10,
+    "hasSecondTab": false,
+    "secondTabText": "Send Back",
+    "secondTabOffset": 80,
+    "secondTabWidth": 65,
+    "ue_properties": {
+     "widget_ue_connectable": {
+      "text": true
+     },
+     "version": "7.5.2",
+     "input_ue_unconnectable": {}
+    },
+    "previewExposures": [
+     {
+      "name": "$$canvas-image-preview",
+      "sourceNodeId": "38",
+      "sourcePreviewName": "$$canvas-image-preview"
+     },
+     {
+      "name": "$$canvas-image-preview_1",
+      "sourceNodeId": "3",
+      "sourcePreviewName": "$$canvas-image-preview"
+     }
+    ]
+   },
+   "inputs": [
+    {
+     "label": "prompt",
+     "name": "text",
+     "type": "STRING",
+     "widget": {
+      "name": "text"
+     },
+     "link": 141
+    },
+    {
+     "name": "width",
+     "type": "INT",
+     "widget": {
+      "name": "width"
+     },
+     "link": null
+    },
+    {
+     "name": "height",
+     "type": "INT",
+     "widget": {
+      "name": "height"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "IMAGE",
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      133
+     ]
+    }
+   ],
+   "widgets_values": [
+    "",
+    1360,
+    768
+   ],
+   "widgets_values_named": {
+    "text": "",
+    "width": 1360,
+    "height": 768
+   }
+  },
+  {
+   "id": 117,
+   "type": "ImageScale",
+   "pos": [
+    469.66613951285035,
+    -319.90307553362135
+   ],
+   "size": [
+    330,
+    130
+   ],
+   "flags": {},
+   "order": 4,
+   "mode": 0,
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.47.0",
+    "Node name for S&R": "ImageScale",
+    "ue_properties": {
+     "widget_ue_connectable": {
+      "upscale_method": true,
+      "width": true,
+      "height": true,
+      "crop": true
+     },
+     "version": "8.0.2",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "inputs": [
+    {
+     "localized_name": "影像",
+     "name": "image",
+     "type": "IMAGE",
+     "link": 133
+    },
+    {
+     "localized_name": "放大方法",
+     "name": "upscale_method",
+     "type": "COMBO",
+     "widget": {
+      "name": "upscale_method"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "寬度",
+     "name": "width",
+     "type": "INT",
+     "widget": {
+      "name": "width"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "高度",
+     "name": "height",
+     "type": "INT",
+     "widget": {
+      "name": "height"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "裁切",
+     "name": "crop",
+     "type": "COMBO",
+     "widget": {
+      "name": "crop"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "影像",
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      135,
+      136,
+      144,
+      146,
+      149
+     ]
+    }
+   ],
+   "title": "放大到 1920×1080",
+   "widgets_values": [
+    "lanczos",
+    1920,
+    1080,
+    "disabled"
+   ],
+   "widgets_values_named": {
+    "upscale_method": "lanczos",
+    "width": 1920,
+    "height": 1080,
+    "crop": "disabled"
+   }
+  },
+  {
+   "id": 119,
+   "type": "T2VN_SceneConfig",
+   "pos": [
+    976.1559402188882,
+    -531.5246818976126
+   ],
+   "size": [
+    340,
+    230
+   ],
+   "flags": {},
+   "order": 1,
+   "mode": 0,
+   "properties": {
+    "Node name for S&R": "T2VN_SceneConfig",
+    "ue_properties": {
+     "widget_ue_connectable": {
+      "preset": true,
+      "mood": true,
+      "wind_level": true,
+      "sun_x": true,
+      "sun_y": true,
+      "export_wallpaper_engine": true
+     },
+     "version": "8.0.2",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "inputs": [
+    {
+     "localized_name": "preset",
+     "name": "preset",
+     "type": "COMBO",
+     "widget": {
+      "name": "preset"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "mood",
+     "name": "mood",
+     "type": "COMBO",
+     "widget": {
+      "name": "mood"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "wind_level",
+     "name": "wind_level",
+     "type": "INT",
+     "widget": {
+      "name": "wind_level"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "sun_x",
+     "name": "sun_x",
+     "type": "FLOAT",
+     "widget": {
+      "name": "sun_x"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "sun_y",
+     "name": "sun_y",
+     "type": "FLOAT",
+     "widget": {
+      "name": "sun_y"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "export_wallpaper_engine",
+     "name": "export_wallpaper_engine",
+     "type": "BOOLEAN",
+     "widget": {
+      "name": "export_wallpaper_engine"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "config",
+     "name": "config",
+     "type": "T2VN_CONFIG",
+     "links": [
+      137
+     ]
+    }
+   ],
+   "widgets_values": [
+    "晴·光塵 | clear",
+    "依預設",
+    -1,
+    0.9,
+    0.05,
+    true
+   ],
+   "widgets_values_named": {
+    "preset": "晴·光塵 | clear",
+    "mood": "依預設",
+    "wind_level": -1,
+    "sun_x": 0.9,
+    "sun_y": 0.05,
+    "export_wallpaper_engine": true
+   }
+  },
+  {
+   "id": 120,
+   "type": "T2VN_SceneMaps",
+   "pos": [
+    1280,
+    414.80745955353916
+   ],
+   "size": [
+    300,
+    110
+   ],
+   "flags": {},
+   "order": 5,
+   "mode": 0,
+   "properties": {
+    "Node name for S&R": "T2VN_SceneMaps",
+    "ue_properties": {
+     "widget_ue_connectable": {
+      "guess_water": true
+     },
+     "version": "8.0.2",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "inputs": [
+    {
+     "localized_name": "background",
+     "name": "background",
+     "type": "IMAGE",
+     "link": 135
+    },
+    {
+     "localized_name": "guess_water",
+     "name": "guess_water",
+     "type": "BOOLEAN",
+     "widget": {
+      "name": "guess_water"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "depth",
+     "name": "depth",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": 148
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "maps",
+     "name": "maps",
+     "type": "IMAGE",
+     "links": [
+      138
+     ]
+    }
+   ],
+   "title": "場景地圖",
+   "widgets_values": [
+    false
+   ],
+   "widgets_values_named": {
+    "guess_water": false
+   }
+  },
+  {
+   "id": 121,
+   "type": "T2VN_SceneBuildWhole",
+   "pos": [
+    1000.7614057674996,
+    -141.04910878880736
+   ],
+   "size": [
+    340,
+    250
+   ],
+   "flags": {},
+   "order": 6,
+   "mode": 0,
+   "properties": {
+    "Node name for S&R": "T2VN_SceneBuildWhole",
+    "ue_properties": {
+     "widget_ue_connectable": {
+      "name": true,
+      "mask_grow": true,
+      "mask_feather": true
+     },
+     "version": "8.0.2",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "inputs": [
+    {
+     "localized_name": "image",
+     "name": "image",
+     "type": "IMAGE",
+     "link": 136
+    },
+    {
+     "localized_name": "config",
+     "name": "config",
+     "type": "T2VN_CONFIG",
+     "link": 137
+    },
+    {
+     "localized_name": "name",
+     "name": "name",
+     "type": "STRING",
+     "widget": {
+      "name": "name"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "character_mask",
+     "name": "character_mask",
+     "shape": 7,
+     "type": "MASK",
+     "link": 145
+    },
+    {
+     "localized_name": "maps",
+     "name": "maps",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": 138
+    },
+    {
+     "localized_name": "mask_grow",
+     "name": "mask_grow",
+     "shape": 7,
+     "type": "INT",
+     "widget": {
+      "name": "mask_grow"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "mask_feather",
+     "name": "mask_feather",
+     "shape": 7,
+     "type": "FLOAT",
+     "widget": {
+      "name": "mask_feather"
+     },
+     "link": null
+    },
+    {
+     "name": "motion_mask",
+     "type": "MASK",
+     "link": 156,
+     "shape": 7
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "html_path",
+     "name": "html_path",
+     "type": "STRING",
+     "links": [
+      139
+     ]
+    },
+    {
+     "localized_name": "wallpaper_engine_dir",
+     "name": "wallpaper_engine_dir",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "widgets_values": [
+    "scene_whole",
+    2,
+    1,
+    0.95,
+    12
+   ],
+   "widgets_values_named": {
+    "name": "scene_whole",
+    "mask_grow": 2,
+    "mask_feather": 1
+   }
+  },
+  {
+   "id": 122,
+   "type": "PreviewAny",
+   "pos": [
+    1640,
+    0
+   ],
+   "size": [
+    420,
+    122
+   ],
+   "flags": {},
+   "order": 7,
+   "mode": 0,
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.47.0",
+    "Node name for S&R": "PreviewAny",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "8.0.2",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "inputs": [
+    {
+     "localized_name": "來源",
+     "name": "source",
+     "type": "*",
+     "link": 139
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "字串",
+     "name": "STRING",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "title": "HTML 路徑",
+   "widgets_values": [],
+   "widgets_values_named": {}
+  },
+  {
+   "id": 124,
+   "type": "MangaPersonMask",
+   "pos": [
+    480,
+    -140
+   ],
+   "size": [
+    330,
+    110
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "image",
+     "name": "image",
+     "type": "IMAGE",
+     "link": 144
+    },
+    {
+     "localized_name": "model",
+     "name": "model",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "model"
+     }
+    },
+    {
+     "localized_name": "auto_download",
+     "name": "auto_download",
+     "type": "BOOLEAN",
+     "link": null,
+     "widget": {
+      "name": "auto_download"
+     }
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "MASK",
+     "name": "MASK",
+     "type": "MASK",
+     "links": [
+      145,
+      150,
+      155
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "MangaPersonMask"
+   },
+   "widgets_values": [
+    "anime_seg/isnetis.onnx",
+    true
+   ],
+   "title": "人物遮罩（MS：ISNet 動漫人物）"
+  },
+  {
+   "id": 125,
+   "type": "MangaDepthMask",
+   "pos": [
+    480,
+    40
+   ],
+   "size": [
+    330,
+    110
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "image",
+     "name": "image",
+     "type": "IMAGE",
+     "link": 146
+    },
+    {
+     "localized_name": "model",
+     "name": "model",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "model"
+     }
+    },
+    {
+     "localized_name": "auto_download",
+     "name": "auto_download",
+     "type": "BOOLEAN",
+     "link": null,
+     "widget": {
+      "name": "auto_download"
+     }
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "MASK",
+     "name": "MASK",
+     "type": "MASK",
+     "links": [
+      147
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "MangaDepthMask"
+   },
+   "widgets_values": [
+    "depth_anything_v2_small/model.onnx",
+    true
+   ],
+   "title": "深度（MS：Depth Anything V2 Small）"
+  },
+  {
+   "id": 126,
+   "type": "MaskToImage",
+   "pos": [
+    860,
+    40
+   ],
+   "size": [
+    220,
+    50
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "mask",
+     "name": "mask",
+     "type": "MASK",
+     "link": 147
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "IMAGE",
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      148
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "MaskToImage"
+   },
+   "widgets_values": [],
+   "title": "深度遮罩 → 圖"
+  },
+  {
+   "id": 127,
+   "type": "MangaBodyParts",
+   "pos": [
+    880,
+    1120
+   ],
+   "size": [
+    330,
+    170
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "image",
+     "type": "IMAGE",
+     "link": 149
+    },
+    {
+     "name": "person_mask",
+     "type": "MASK",
+     "link": 150
+    },
+    {
+     "name": "use_face_detect",
+     "type": "BOOLEAN",
+     "link": null,
+     "widget": {
+      "name": "use_face_detect"
+     }
+    },
+    {
+     "name": "face_model",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "face_model"
+     }
+    },
+    {
+     "name": "auto_download",
+     "type": "BOOLEAN",
+     "link": null,
+     "widget": {
+      "name": "auto_download"
+     }
+    }
+   ],
+   "outputs": [
+    {
+     "name": "skin_mask",
+     "type": "MASK",
+     "links": [
+      154
+     ]
+    },
+    {
+     "name": "hair_mask",
+     "type": "MASK",
+     "links": [
+      151
+     ]
+    },
+    {
+     "name": "clothes_mask",
+     "type": "MASK",
+     "links": [
+      152
+     ]
+    },
+    {
+     "name": "preview",
+     "type": "IMAGE",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "MangaBodyParts"
+   },
+   "widgets_values": [
+    true,
+    "anime_face/face_detect_v1.4_s.onnx",
+    true
+   ],
+   "title": "身體部位（MS：頭髮／衣服／皮膚）"
+  },
+  {
+   "id": 128,
+   "type": "MaskComposite",
+   "pos": [
+    1260,
+    1120
+   ],
+   "size": [
+    260,
+    110
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "destination",
+     "type": "MASK",
+     "link": 151
+    },
+    {
+     "name": "source",
+     "type": "MASK",
+     "link": 152
+    },
+    {
+     "name": "x",
+     "type": "INT",
+     "link": null,
+     "widget": {
+      "name": "x"
+     }
+    },
+    {
+     "name": "y",
+     "type": "INT",
+     "link": null,
+     "widget": {
+      "name": "y"
+     }
+    },
+    {
+     "name": "operation",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "operation"
+     }
+    }
+   ],
+   "outputs": [
+    {
+     "name": "MASK",
+     "type": "MASK",
+     "links": [
+      153
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "MaskComposite"
+   },
+   "widgets_values": [
+    0,
+    0,
+    "add"
+   ],
+   "title": "頭髮＋衣服 → 擺動遮罩"
+  },
+  {
+   "id": 129,
+   "type": "T2VN_MotionMask",
+   "pos": [
+    1560,
+    1120
+   ],
+   "size": [
+    320,
+    240
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "mode",
+     "type": "COMBO",
+     "link": null,
+     "widget": {
+      "name": "mode"
+     }
+    },
+    {
+     "name": "auto_mask",
+     "type": "MASK",
+     "link": 153,
+     "shape": 7
+    },
+    {
+     "name": "paint_mask",
+     "type": "MASK",
+     "link": null,
+     "shape": 7
+    },
+    {
+     "name": "skin_mask",
+     "type": "MASK",
+     "link": 154,
+     "shape": 7
+    },
+    {
+     "name": "protect_mask",
+     "type": "MASK",
+     "link": null,
+     "shape": 7
+    },
+    {
+     "name": "person_mask",
+     "type": "MASK",
+     "link": 155,
+     "shape": 7
+    },
+    {
+     "name": "min_area_percent",
+     "type": "FLOAT",
+     "link": null,
+     "widget": {
+      "name": "min_area_percent"
+     },
+     "shape": 7
+    },
+    {
+     "name": "shrink",
+     "type": "INT",
+     "link": null,
+     "widget": {
+      "name": "shrink"
+     },
+     "shape": 7
+    },
+    {
+     "name": "feather",
+     "type": "INT",
+     "link": null,
+     "widget": {
+      "name": "feather"
+     },
+     "shape": 7
+    },
+    {
+     "name": "edge_band_percent",
+     "type": "FLOAT",
+     "link": null,
+     "widget": {
+      "name": "edge_band_percent"
+     },
+     "shape": 7
+    }
+   ],
+   "outputs": [
+    {
+     "name": "motion_mask",
+     "type": "MASK",
+     "links": [
+      156,
+      157
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "T2VN_MotionMask"
+   },
+   "widgets_values": [
+    "手塗∩自動（推薦）",
+    0.1,
+    2,
+    0,
+    3.0
+   ],
+   "title": "擺動遮罩整理（太大就接手塗遮罩）"
+  },
+  {
+   "id": 130,
+   "type": "MaskPreview",
+   "pos": [
+    1560,
+    1400
+   ],
+   "size": [
+    260,
+    220
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "mask",
+     "type": "MASK",
+     "link": 157
+    }
+   ],
+   "outputs": [],
+   "properties": {
+    "Node name for S&R": "MaskPreview"
+   },
+   "title": "擺動遮罩預覽（白＝會動）"
+  },
+  {
+   "id": 131,
+   "type": "Note",
+   "pos": [
+    1560,
+    1660
+   ],
+   "size": [
+    420,
+    220
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [],
+   "outputs": [],
+   "properties": {
+    "Node name for S&R": "Note"
+   },
+   "widgets_values": [
+    "【眼口與收斂擺動範圍】\n• 擺動遮罩太大：在 LoadImage 右鍵 Open in MaskEditor，用筆刷塗出只想讓風吹的地方，接到「擺動遮罩整理」的 paint_mask（模式用「手塗∩自動」）。\n• 眨眼：LoadImage 塗眼睛（、另一個塗嘴）→「臉部轉正裁切」→ 你的重繪（畫閉眼）→「臉部貼回」→ image／blend_mask 接到場景組裝的 eyes_image／eye_mask；嘴同理接 mouth_image／mouth_mask。\n• 橫躺、側躺不用旋轉：裁切節點會依眼→嘴的連線自動轉正，貼回時轉回去。"
+   ],
+   "title": "說明（眼口）"
+  }
+ ],
+ "links": [
+  [
+   72,
+   63,
+   0,
+   62,
+   0,
+   "STRING"
+  ],
+  [
+   133,
+   57,
+   0,
+   117,
+   0,
+   "IMAGE"
+  ],
+  [
+   135,
+   117,
+   0,
+   120,
+   0,
+   "IMAGE"
+  ],
+  [
+   136,
+   117,
+   0,
+   121,
+   0,
+   "IMAGE"
+  ],
+  [
+   137,
+   119,
+   0,
+   121,
+   1,
+   "T2VN_CONFIG"
+  ],
+  [
+   138,
+   120,
+   0,
+   121,
+   4,
+   "IMAGE"
+  ],
+  [
+   139,
+   121,
+   0,
+   122,
+   0,
+   "STRING"
+  ],
+  [
+   141,
+   62,
+   0,
+   57,
+   0,
+   "STRING"
+  ],
+  [
+   144,
+   117,
+   0,
+   124,
+   0,
+   "IMAGE"
+  ],
+  [
+   145,
+   124,
+   0,
+   121,
+   3,
+   "MASK"
+  ],
+  [
+   146,
+   117,
+   0,
+   125,
+   0,
+   "IMAGE"
+  ],
+  [
+   147,
+   125,
+   0,
+   126,
+   0,
+   "MASK"
+  ],
+  [
+   148,
+   126,
+   0,
+   120,
+   2,
+   "IMAGE"
+  ],
+  [
+   149,
+   117,
+   0,
+   127,
+   0,
+   "IMAGE"
+  ],
+  [
+   150,
+   124,
+   0,
+   127,
+   1,
+   "MASK"
+  ],
+  [
+   151,
+   127,
+   1,
+   128,
+   0,
+   "MASK"
+  ],
+  [
+   152,
+   127,
+   2,
+   128,
+   1,
+   "MASK"
+  ],
+  [
+   153,
+   128,
+   0,
+   129,
+   1,
+   "MASK"
+  ],
+  [
+   154,
+   127,
+   0,
+   129,
+   3,
+   "MASK"
+  ],
+  [
+   155,
+   124,
+   0,
+   129,
+   5,
+   "MASK"
+  ],
+  [
+   156,
+   129,
+   0,
+   121,
+   7,
+   "MASK"
+  ],
+  [
+   157,
+   129,
+   0,
+   130,
+   0,
+   "MASK"
+  ]
+ ],
+ "groups": [],
+ "definitions": {
+  "subgraphs": [
+   {
+    "id": "f2fdebf6-dfaf-43b6-9eb2-7f70613cfdc1",
+    "version": 1,
+    "state": {
+     "lastGroupId": 4,
+     "lastNodeId": 123,
+     "lastLinkId": 143,
+     "lastRerouteId": 0
+    },
+    "revision": 0,
+    "config": {},
+    "name": "Anima 整張圖（人物＋場景，16:9）",
+    "inputNode": {
+     "id": -10,
+     "bounding": [
+      -80,
+      425,
+      128,
+      108
+     ]
+    },
+    "outputNode": {
+     "id": -20,
+     "bounding": [
+      1512.2727272727268,
+      435.9090909090909,
+      128,
+      68
+     ]
+    },
+    "inputs": [
+     {
+      "id": "fb178669-e742-4a53-8a69-7df59834dfd8",
+      "name": "text",
+      "type": "STRING",
+      "linkIds": [
+       34
+      ],
+      "label": "prompt",
+      "pos": [
+       24,
+       449
+      ]
+     },
+     {
+      "id": "dd780b3c-23e9-46ff-8469-156008f42e5a",
+      "name": "width",
+      "type": "INT",
+      "linkIds": [
+       35
+      ],
+      "pos": [
+       24,
+       469
+      ]
+     },
+     {
+      "id": "7b08d546-6bb0-4ef9-82e9-ffae5e1ee6bc",
+      "name": "height",
+      "type": "INT",
+      "linkIds": [
+       36
+      ],
+      "pos": [
+       24,
+       489
+      ]
+     }
+    ],
+    "outputs": [
+     {
+      "id": "1fa72a21-ce00-4952-814e-1f2ffbe87d1d",
+      "name": "IMAGE",
+      "type": "IMAGE",
+      "linkIds": [
+       16
+      ],
+      "localized_name": "IMAGE",
+      "pos": [
+       1536.2727272727268,
+       459.9090909090909
+      ]
+     }
+    ],
+    "widgets": [],
+    "nodes": [
+     {
+      "id": 13,
+      "type": "EmptySD3LatentImage",
+      "pos": [
+       -645.1914309026555,
+       753.7582328198794
+      ],
+      "size": [
+       260,
+       143.984375
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.3.64",
+       "Node name for S&R": "EmptySD3LatentImage",
+       "enableTabs": false,
+       "tabWidth": 65,
+       "tabXOffset": 10,
+       "hasSecondTab": false,
+       "secondTabText": "Send Back",
+       "secondTabOffset": 80,
+       "secondTabWidth": 65,
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "version": "7.5.2",
+        "input_ue_unconnectable": {}
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "寬度",
+        "name": "width",
+        "type": "INT",
+        "widget": {
+         "name": "width"
+        },
+        "link": 35
+       },
+       {
+        "localized_name": "高度",
+        "name": "height",
+        "type": "INT",
+        "widget": {
+         "name": "height"
+        },
+        "link": 36
+       },
+       {
+        "localized_name": "批次大小",
+        "name": "batch_size",
+        "type": "INT",
+        "widget": {
+         "name": "batch_size"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "latent (潛空間)",
+        "name": "LATENT",
+        "type": "LATENT",
+        "slot_index": 0,
+        "links": [
+         17
+        ]
+       }
+      ],
+      "widgets_values": [
+       896,
+       1152,
+       1
+      ],
+      "widgets_values_named": {
+       "width": 896,
+       "height": 1152,
+       "batch_size": 1
+      }
+     },
+     {
+      "id": 27,
+      "type": "CLIPTextEncode",
+      "pos": [
+       502.27402586811985,
+       207.88584269696537
+      ],
+      "size": [
+       410,
+       370
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.3.73",
+       "Node name for S&R": "CLIPTextEncode",
+       "enableTabs": false,
+       "tabWidth": 65,
+       "tabXOffset": 10,
+       "hasSecondTab": false,
+       "secondTabText": "Send Back",
+       "secondTabOffset": 80,
+       "secondTabWidth": 65,
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "version": "7.5.2",
+        "input_ue_unconnectable": {}
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "文字",
+        "name": "text",
+        "type": "STRING",
+        "widget": {
+         "name": "text"
+        },
+        "link": 34
+       },
+       {
+        "localized_name": "CLIP",
+        "name": "clip",
+        "type": "CLIP",
+        "link": 123
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "條件設定",
+        "name": "CONDITIONING",
+        "type": "CONDITIONING",
+        "links": [
+         30
+        ]
+       }
+      ],
+      "widgets_values": [
+       ""
+      ],
+      "widgets_values_named": {
+       "text": ""
+      }
+     },
+     {
+      "id": 29,
+      "type": "VAELoader",
+      "pos": [
+       -619.0501539088074,
+       480.6741594894961
+      ],
+      "size": [
+       270,
+       82.65625
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.3.73",
+       "Node name for S&R": "VAELoader",
+       "models": [
+        {
+         "name": "ae.safetensors",
+         "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors",
+         "directory": "vae"
+        }
+       ],
+       "enableTabs": false,
+       "tabWidth": 65,
+       "tabXOffset": 10,
+       "hasSecondTab": false,
+       "secondTabText": "Send Back",
+       "secondTabOffset": 80,
+       "secondTabWidth": 65,
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "version": "7.5.2",
+        "input_ue_unconnectable": {}
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "vae_name",
+        "name": "vae_name",
+        "type": "COMBO",
+        "widget": {
+         "name": "vae_name"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "VAE",
+        "name": "VAE",
+        "type": "VAE",
+        "links": [
+         27
+        ]
+       }
+      ],
+      "widgets_values": [
+       "qwen_image_vae.safetensors"
+      ],
+      "widgets_values_named": {
+       "vae_name": "qwen_image_vae.safetensors"
+      }
+     },
+     {
+      "id": 35,
+      "type": "CLIPTextEncode",
+      "pos": [
+       519.1281194881594,
+       621.2289601728922
+      ],
+      "size": [
+       410,
+       370
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.3.73",
+       "Node name for S&R": "CLIPTextEncode",
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "version": "7.5.2",
+        "input_ue_unconnectable": {}
+       },
+       "enableTabs": false,
+       "tabWidth": 65,
+       "tabXOffset": 10,
+       "hasSecondTab": false,
+       "secondTabText": "Send Back",
+       "secondTabOffset": 80,
+       "secondTabWidth": 65
+      },
+      "inputs": [
+       {
+        "localized_name": "文字",
+        "name": "text",
+        "type": "STRING",
+        "widget": {
+         "name": "text"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "CLIP",
+        "name": "clip",
+        "type": "CLIP",
+        "link": 124
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "條件設定",
+        "name": "CONDITIONING",
+        "type": "CONDITIONING",
+        "links": [
+         39
+        ]
+       }
+      ],
+      "widgets_values": [
+       " worst quality, bad quality, very displeasing,(extra arms:1.9), (extra legs:1.9), (extra digit:1.9), bad hands, jpeg, watermark, username, score_1, score_2, score_3, score_4, score_5, "
+      ],
+      "widgets_values_named": {
+       "text": " worst quality, bad quality, very displeasing,(extra arms:1.9), (extra legs:1.9), (extra digit:1.9), bad hands, jpeg, watermark, username, score_1, score_2, score_3, score_4, score_5, "
+      }
+     },
+     {
+      "id": 30,
+      "type": "CLIPLoader",
+      "pos": [
+       -612.8314603536468,
+       242.6550045797782
+      ],
+      "size": [
+       270,
+       140
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "showAdvanced": false,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.3.73",
+       "Node name for S&R": "CLIPLoader",
+       "models": [
+        {
+         "name": "qwen_3_4b.safetensors",
+         "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+         "directory": "text_encoders"
+        }
+       ],
+       "enableTabs": false,
+       "tabWidth": 65,
+       "tabXOffset": 10,
+       "hasSecondTab": false,
+       "secondTabText": "Send Back",
+       "secondTabOffset": 80,
+       "secondTabWidth": 65,
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "version": "7.5.2",
+        "input_ue_unconnectable": {}
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "clip_name",
+        "name": "clip_name",
+        "type": "COMBO",
+        "widget": {
+         "name": "clip_name"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "type",
+        "name": "type",
+        "type": "COMBO",
+        "widget": {
+         "name": "type"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "device",
+        "name": "device",
+        "shape": 7,
+        "type": "COMBO",
+        "widget": {
+         "name": "device"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "CLIP",
+        "name": "CLIP",
+        "type": "CLIP",
+        "links": [
+         122
+        ]
+       }
+      ],
+      "widgets_values": [
+       "qwen_3_06b_base.safetensors",
+       "lumina2",
+       "default"
+      ],
+      "widgets_values_named": {
+       "clip_name": "qwen_3_06b_base.safetensors",
+       "type": "lumina2",
+       "device": "default"
+      }
+     },
+     {
+      "id": 8,
+      "type": "VAEDecode",
+      "pos": [
+       1385.4776165672547,
+       198.4826985860935
+      ],
+      "size": [
+       225,
+       71.953125
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.3.64",
+       "Node name for S&R": "VAEDecode",
+       "enableTabs": false,
+       "tabWidth": 65,
+       "tabXOffset": 10,
+       "hasSecondTab": false,
+       "secondTabText": "Send Back",
+       "secondTabOffset": 80,
+       "secondTabWidth": 65,
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "version": "7.5.2",
+        "input_ue_unconnectable": {}
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "samples",
+        "name": "samples",
+        "type": "LATENT",
+        "link": 108
+       },
+       {
+        "localized_name": "vae",
+        "name": "vae",
+        "type": "VAE",
+        "link": 27
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "影像",
+        "name": "IMAGE",
+        "type": "IMAGE",
+        "slot_index": 0,
+        "links": [
+         16,
+         48
+        ]
+       }
+      ]
+     },
+     {
+      "id": 3,
+      "type": "KSampler",
+      "pos": [
+       1044.7435160555126,
+       190.61948095703187
+      ],
+      "size": [
+       315,
+       317.265625
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.3.64",
+       "Node name for S&R": "KSampler",
+       "enableTabs": false,
+       "tabWidth": 65,
+       "tabXOffset": 10,
+       "hasSecondTab": false,
+       "secondTabText": "Send Back",
+       "secondTabOffset": 80,
+       "secondTabWidth": 65,
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "version": "7.5.2",
+        "input_ue_unconnectable": {}
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "模型",
+        "name": "model",
+        "type": "MODEL",
+        "link": 126
+       },
+       {
+        "localized_name": "種子",
+        "name": "seed",
+        "type": "INT",
+        "widget": {
+         "name": "seed"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "步驟數",
+        "name": "steps",
+        "type": "INT",
+        "widget": {
+         "name": "steps"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "cfg",
+        "name": "cfg",
+        "type": "FLOAT",
+        "widget": {
+         "name": "cfg"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "取樣器",
+        "name": "sampler_name",
+        "type": "COMBO",
+        "widget": {
+         "name": "sampler_name"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "排程器",
+        "name": "scheduler",
+        "type": "COMBO",
+        "widget": {
+         "name": "scheduler"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "正向條件",
+        "name": "positive",
+        "type": "CONDITIONING",
+        "link": 30
+       },
+       {
+        "localized_name": "負向條件",
+        "name": "negative",
+        "type": "CONDITIONING",
+        "link": 39
+       },
+       {
+        "localized_name": "潛在空間影像",
+        "name": "latent_image",
+        "type": "LATENT",
+        "link": 17
+       },
+       {
+        "localized_name": "去雜訊強度",
+        "name": "denoise",
+        "type": "FLOAT",
+        "widget": {
+         "name": "denoise"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "latent (潛空間)",
+        "name": "LATENT",
+        "type": "LATENT",
+        "slot_index": 0,
+        "links": [
+         108
+        ]
+       }
+      ],
+      "widgets_values": [
+       181533440932572,
+       "randomize",
+       8,
+       1.7,
+       "er_sde",
+       "simple",
+       1
+      ],
+      "widgets_values_named": {
+       "seed": 181533440932572,
+       "control_after_generate": "randomize",
+       "steps": 8,
+       "cfg": 1.7,
+       "sampler_name": "er_sde",
+       "scheduler": "simple",
+       "denoise": 1
+      }
+     },
+     {
+      "id": 46,
+      "type": "ModelSamplingAuraFlow",
+      "pos": [
+       922.799979026417,
+       -397.1432697852264
+      ],
+      "size": [
+       225,
+       85.984375
+      ],
+      "flags": {
+       "collapsed": false
+      },
+      "order": 7,
+      "mode": 0,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.3.75",
+       "Node name for S&R": "ModelSamplingAuraFlow",
+       "ue_properties": {
+        "widget_ue_connectable": {
+         "shift": true
+        },
+        "version": "7.5.2",
+        "input_ue_unconnectable": {}
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "model",
+        "name": "model",
+        "type": "MODEL",
+        "link": 73
+       },
+       {
+        "localized_name": "偏移",
+        "name": "shift",
+        "type": "FLOAT",
+        "widget": {
+         "name": "shift"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "sampling",
+        "name": "sampling",
+        "shape": 7,
+        "type": "COMBO",
+        "widget": {
+         "name": "sampling"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "模型",
+        "name": "MODEL",
+        "type": "MODEL",
+        "slot_index": 0,
+        "links": [
+         125
+        ]
+       }
+      ],
+      "widgets_values": [
+       5,
+       "flow"
+      ],
+      "widgets_values_named": {
+       "shift": 5,
+       "sampling": "flow"
+      }
+     },
+     {
+      "id": 43,
+      "type": "WanCacheOptimizer",
+      "pos": [
+       620.2015942713031,
+       -89.29552651381438
+      ],
+      "size": [
+       270,
+       191.953125
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 4,
+      "properties": {
+       "aux_id": "Jasonzzt/ComfyUI-CacheDiT",
+       "ver": "8a6dbf9cb2ad74fdc689dd447744d05dc95ddfee",
+       "Node name for S&R": "WanCacheOptimizer",
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "input_ue_unconnectable": {},
+        "version": "7.5.2"
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "model",
+        "name": "model",
+        "type": "MODEL",
+        "link": 121
+       },
+       {
+        "localized_name": "enable",
+        "name": "enable",
+        "type": "BOOLEAN",
+        "widget": {
+         "name": "enable"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "warmup_steps",
+        "name": "warmup_steps",
+        "type": "INT",
+        "widget": {
+         "name": "warmup_steps"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "skip_interval",
+        "name": "skip_interval",
+        "type": "INT",
+        "widget": {
+         "name": "skip_interval"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "print_summary",
+        "name": "print_summary",
+        "type": "BOOLEAN",
+        "widget": {
+         "name": "print_summary"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "optimized_model",
+        "name": "optimized_model",
+        "type": "MODEL",
+        "links": [
+         73
+        ]
+       }
+      ],
+      "widgets_values": [
+       4,
+       6,
+       5,
+       true
+      ],
+      "widgets_values_named": {
+       "enable": 4,
+       "warmup_steps": 6,
+       "skip_interval": 5,
+       "print_summary": true
+      }
+     },
+     {
+      "id": 38,
+      "type": "PreviewImage",
+      "pos": [
+       1728.1337883296233,
+       52.64491290768708
+      ],
+      "size": [
+       346.875,
+       527.421875
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.11.0",
+       "Node name for S&R": "PreviewImage",
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "input_ue_unconnectable": {},
+        "version": "7.5.2"
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "圖片",
+        "name": "images",
+        "type": "IMAGE",
+        "link": 48
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "images",
+        "name": "images",
+        "type": "IMAGE",
+        "links": null
+       }
+      ]
+     },
+     {
+      "id": 28,
+      "type": "UNETLoader",
+      "pos": [
+       -611.3792441307472,
+       64.99039546805174
+      ],
+      "size": [
+       270,
+       107.96875
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "showAdvanced": false,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.3.73",
+       "Node name for S&R": "UNETLoader",
+       "models": [
+        {
+         "name": "z_image_turbo_bf16.safetensors",
+         "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/diffusion_models/z_image_turbo_bf16.safetensors",
+         "directory": "diffusion_models"
+        }
+       ],
+       "enableTabs": false,
+       "tabWidth": 65,
+       "tabXOffset": 10,
+       "hasSecondTab": false,
+       "secondTabText": "Send Back",
+       "secondTabOffset": 80,
+       "secondTabWidth": 65,
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "version": "7.5.2",
+        "input_ue_unconnectable": {}
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "unet_name",
+        "name": "unet_name",
+        "type": "COMBO",
+        "widget": {
+         "name": "unet_name"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "weight_dtype",
+        "name": "weight_dtype",
+        "type": "COMBO",
+        "widget": {
+         "name": "weight_dtype"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "模型",
+        "name": "MODEL",
+        "type": "MODEL",
+        "links": [
+         117
+        ]
+       }
+      ],
+      "widgets_values": [
+       "UnstableAnima-Art-V6.safetensors",
+       "default"
+      ],
+      "widgets_values_named": {
+       "unet_name": "UnstableAnima-Art-V6.safetensors",
+       "weight_dtype": "default"
+      }
+     },
+     {
+      "id": 106,
+      "type": "AnimaLoraBlockWeight",
+      "pos": [
+       -403.35072706645667,
+       -393.73168749532874
+      ],
+      "size": [
+       400,
+       321.953125
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 4,
+      "properties": {
+       "aux_id": "DanrisiUA/ComfyUI-LoRA-Block-Filter",
+       "ver": "347ead0cd761435c8084d73bec3fa27848ab36fb",
+       "Node name for S&R": "AnimaLoraBlockWeight",
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "input_ue_unconnectable": {},
+        "version": "7.8"
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "preset",
+        "name": "preset",
+        "type": "COMBO",
+        "widget": {
+         "name": "preset"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "self_attn",
+        "name": "self_attn",
+        "type": "FLOAT",
+        "widget": {
+         "name": "self_attn"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "cross_attn",
+        "name": "cross_attn",
+        "type": "FLOAT",
+        "widget": {
+         "name": "cross_attn"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "mlp",
+        "name": "mlp",
+        "type": "FLOAT",
+        "widget": {
+         "name": "mlp"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "adaln_self_attn",
+        "name": "adaln_self_attn",
+        "type": "FLOAT",
+        "widget": {
+         "name": "adaln_self_attn"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "adaln_cross_attn",
+        "name": "adaln_cross_attn",
+        "type": "FLOAT",
+        "widget": {
+         "name": "adaln_cross_attn"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "adaln_mlp",
+        "name": "adaln_mlp",
+        "type": "FLOAT",
+        "widget": {
+         "name": "adaln_mlp"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "block_vector",
+        "name": "block_vector",
+        "type": "STRING",
+        "widget": {
+         "name": "block_vector"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "block_weights",
+        "name": "block_weights",
+        "type": "ANIMA_BLOCK_WEIGHTS",
+        "links": [
+         118
+        ]
+       }
+      ],
+      "widgets_values": [
+       "style_transfer",
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       "1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0"
+      ],
+      "widgets_values_named": {
+       "preset": "style_transfer",
+       "self_attn": 1,
+       "cross_attn": 1,
+       "mlp": 1,
+       "adaln_self_attn": 1,
+       "adaln_cross_attn": 1,
+       "adaln_mlp": 1,
+       "block_vector": "1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0"
+      }
+     },
+     {
+      "id": 107,
+      "type": "AnimaLoraFilter",
+      "pos": [
+       -25.01584078107544,
+       -13.384726253444512
+      ],
+      "size": [
+       275.46875,
+       265.96875
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 4,
+      "properties": {
+       "aux_id": "DanrisiUA/ComfyUI-LoRA-Block-Filter",
+       "ver": "347ead0cd761435c8084d73bec3fa27848ab36fb",
+       "Node name for S&R": "AnimaLoraFilter",
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "input_ue_unconnectable": {},
+        "version": "7.8"
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "model",
+        "name": "model",
+        "type": "MODEL",
+        "link": 117
+       },
+       {
+        "localized_name": "clip",
+        "name": "clip",
+        "type": "CLIP",
+        "link": 122
+       },
+       {
+        "localized_name": "lora_name",
+        "name": "lora_name",
+        "type": "COMBO",
+        "widget": {
+         "name": "lora_name"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "strength_model",
+        "name": "strength_model",
+        "type": "FLOAT",
+        "widget": {
+         "name": "strength_model"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "strength_clip",
+        "name": "strength_clip",
+        "type": "FLOAT",
+        "widget": {
+         "name": "strength_clip"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "block_weights",
+        "name": "block_weights",
+        "type": "ANIMA_BLOCK_WEIGHTS",
+        "link": 118
+       },
+       {
+        "localized_name": "enabled",
+        "name": "enabled",
+        "type": "BOOLEAN",
+        "widget": {
+         "name": "enabled"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "folder_path",
+        "name": "folder_path",
+        "shape": 7,
+        "type": "STRING",
+        "link": null
+       },
+       {
+        "localized_name": "lora_name_override",
+        "name": "lora_name_override",
+        "shape": 7,
+        "type": "STRING",
+        "widget": {
+         "name": "lora_name_override"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "model",
+        "name": "model",
+        "type": "MODEL",
+        "links": [
+         121
+        ]
+       },
+       {
+        "localized_name": "clip",
+        "name": "clip",
+        "type": "CLIP",
+        "links": [
+         123,
+         124
+        ]
+       },
+       {
+        "localized_name": "info",
+        "name": "info",
+        "type": "STRING",
+        "links": null
+       }
+      ],
+      "widgets_values": [
+       "ANIMA\\103_artstyle\\photorealistic_V2.safetensors",
+       1.5,
+       1,
+       true,
+       ""
+      ],
+      "widgets_values_named": {
+       "lora_name": "ANIMA\\103_artstyle\\photorealistic_V2.safetensors",
+       "strength_model": 1.5,
+       "strength_clip": 1,
+       "enabled": true,
+       "lora_name_override": ""
+      }
+     },
+     {
+      "id": 108,
+      "type": "BlockSparseAttention",
+      "pos": [
+       1227.4913136011273,
+       -407.83265069130493
+      ],
+      "size": [
+       300,
+       250
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "showAdvanced": false,
+      "properties": {
+       "cnr_id": "comfy-core",
+       "ver": "0.36.0",
+       "Node name for S&R": "BlockSparseAttention",
+       "ue_properties": {
+        "widget_ue_connectable": {},
+        "version": "7.8",
+        "input_ue_unconnectable": {}
+       }
+      },
+      "inputs": [
+       {
+        "localized_name": "model",
+        "name": "model",
+        "type": "MODEL",
+        "link": 125
+       },
+       {
+        "localized_name": "selection",
+        "name": "selection",
+        "type": "COMFY_DYNAMICCOMBO_V3",
+        "widget": {
+         "name": "selection"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "tau",
+        "name": "selection.tau",
+        "type": "FLOAT",
+        "widget": {
+         "name": "selection.tau"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "start_percent",
+        "name": "start_percent",
+        "type": "FLOAT",
+        "widget": {
+         "name": "start_percent"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "end_percent",
+        "name": "end_percent",
+        "type": "FLOAT",
+        "widget": {
+         "name": "end_percent"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "dense_blocks",
+        "name": "dense_blocks",
+        "type": "STRING",
+        "widget": {
+         "name": "dense_blocks"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "min_tokens",
+        "name": "min_tokens",
+        "type": "INT",
+        "widget": {
+         "name": "min_tokens"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "extra_tokens",
+        "name": "extra_tokens",
+        "type": "INT",
+        "widget": {
+         "name": "extra_tokens"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "sink_conditioning",
+        "name": "sink_conditioning",
+        "type": "COMBO",
+        "widget": {
+         "name": "sink_conditioning"
+        },
+        "link": null
+       },
+       {
+        "localized_name": "verbose",
+        "name": "verbose",
+        "type": "BOOLEAN",
+        "widget": {
+         "name": "verbose"
+        },
+        "link": null
+       }
+      ],
+      "outputs": [
+       {
+        "localized_name": "模型",
+        "name": "model",
+        "type": "MODEL",
+        "slot_index": 0,
+        "links": [
+         126
+        ]
+       }
+      ],
+      "title": "Model Sparse Attention",
+      "widgets_values": [
+       "sol-attn",
+       1.25,
+       0.15,
+       0.85,
+       "",
+       2048,
+       256,
+       "exact_kv_and_rows",
+       true
+      ],
+      "widgets_values_named": {
+       "selection": "sol-attn",
+       "selection.tau": 1.25,
+       "start_percent": 0.15,
+       "end_percent": 0.85,
+       "dense_blocks": "",
+       "min_tokens": 2048,
+       "extra_tokens": 256,
+       "sink_conditioning": "exact_kv_and_rows",
+       "verbose": true
+      }
+     }
+    ],
+    "groups": [
+     {
+      "id": 2,
+      "title": "Step2 - Image size",
+      "bounding": [
+       -655.1896330000001,
+       683.7599659999996,
+       290,
+       200
+      ],
+      "color": "#3f789e",
+      "flags": {}
+     },
+     {
+      "id": 3,
+      "title": "Step3 - Prompt",
+      "bounding": [
+       498.93499999999995,
+       130.60500000000002,
+       444.92943138545775,
+       1064.1124104304274
+      ],
+      "color": "#3f789e",
+      "flags": {}
+     },
+     {
+      "id": 4,
+      "title": "Step1 - Load models",
+      "bounding": [
+       -683.697035,
+       -20.948104999999988,
+       449.44048999999995,
+       618.9400250000001
+      ],
+      "color": "#3f789e",
+      "flags": {}
+     }
+    ],
+    "links": [
+     {
+      "id": 27,
+      "origin_id": 29,
+      "origin_slot": 0,
+      "target_id": 8,
+      "target_slot": 1,
+      "type": "VAE"
+     },
+     {
+      "id": 16,
+      "origin_id": 8,
+      "origin_slot": 0,
+      "target_id": -20,
+      "target_slot": 0,
+      "type": "IMAGE"
+     },
+     {
+      "id": 48,
+      "origin_id": 8,
+      "origin_slot": 0,
+      "target_id": 38,
+      "target_slot": 0,
+      "type": "IMAGE"
+     },
+     {
+      "id": 126,
+      "origin_id": 108,
+      "origin_slot": 0,
+      "target_id": 3,
+      "target_slot": 0,
+      "type": "MODEL"
+     },
+     {
+      "id": 73,
+      "origin_id": 43,
+      "origin_slot": 0,
+      "target_id": 46,
+      "target_slot": 0,
+      "type": "MODEL"
+     },
+     {
+      "id": 108,
+      "origin_id": 3,
+      "origin_slot": 0,
+      "target_id": 8,
+      "target_slot": 0,
+      "type": "LATENT"
+     },
+     {
+      "id": 117,
+      "origin_id": 28,
+      "origin_slot": 0,
+      "target_id": 107,
+      "target_slot": 0,
+      "type": "MODEL"
+     },
+     {
+      "id": 121,
+      "origin_id": 107,
+      "origin_slot": 0,
+      "target_id": 43,
+      "target_slot": 0,
+      "type": "MODEL"
+     },
+     {
+      "id": 122,
+      "origin_id": 30,
+      "origin_slot": 0,
+      "target_id": 107,
+      "target_slot": 1,
+      "type": "CLIP"
+     },
+     {
+      "id": 125,
+      "origin_id": 46,
+      "origin_slot": 0,
+      "target_id": 108,
+      "target_slot": 0,
+      "type": "MODEL"
+     },
+     {
+      "id": 123,
+      "origin_id": 107,
+      "origin_slot": 1,
+      "target_id": 27,
+      "target_slot": 1,
+      "type": "CLIP"
+     },
+     {
+      "id": 124,
+      "origin_id": 107,
+      "origin_slot": 1,
+      "target_id": 35,
+      "target_slot": 1,
+      "type": "CLIP"
+     },
+     {
+      "id": 30,
+      "origin_id": 27,
+      "origin_slot": 0,
+      "target_id": 3,
+      "target_slot": 6,
+      "type": "CONDITIONING"
+     },
+     {
+      "id": 39,
+      "origin_id": 35,
+      "origin_slot": 0,
+      "target_id": 3,
+      "target_slot": 7,
+      "type": "CONDITIONING"
+     },
+     {
+      "id": 17,
+      "origin_id": 13,
+      "origin_slot": 0,
+      "target_id": 3,
+      "target_slot": 8,
+      "type": "LATENT"
+     },
+     {
+      "id": 118,
+      "origin_id": 106,
+      "origin_slot": 0,
+      "target_id": 107,
+      "target_slot": 5,
+      "type": "ANIMA_BLOCK_WEIGHTS"
+     },
+     {
+      "id": 34,
+      "origin_id": -10,
+      "origin_slot": 0,
+      "target_id": 27,
+      "target_slot": 0,
+      "type": "STRING"
+     },
+     {
+      "id": 35,
+      "origin_id": -10,
+      "origin_slot": 1,
+      "target_id": 13,
+      "target_slot": 0,
+      "type": "INT"
+     },
+     {
+      "id": 36,
+      "origin_id": -10,
+      "origin_slot": 2,
+      "target_id": 13,
+      "target_slot": 1,
+      "type": "INT"
+     }
+    ],
+    "extra": {
+     "workflowRendererVersion": "LG",
+     "ue_links": [],
+     "links_added_by_ue": []
+    }
+   }
+  ]
+ },
+ "config": {},
+ "extra": {
+  "frontendVersion": "1.42.15",
+  "workflowRendererVersion": "LG",
+  "VHS_latentpreview": false,
+  "VHS_latentpreviewrate": 0,
+  "VHS_MetadataImage": true,
+  "VHS_KeepIntermediate": true,
+  "ue_links": [],
+  "links_added_by_ue": [],
+  "linearData": {
+   "inputs": [
+    [
+     "b41b6581-fff9-475a-8b84-767b9e76b958:79:basic_1",
+     "basic_1"
+    ],
+    [
+     "b41b6581-fff9-475a-8b84-767b9e76b958:63:text4",
+     "text4"
+    ],
+    [
+     "b41b6581-fff9-475a-8b84-767b9e76b958:79:basic_2",
+     "basic_2"
+    ],
+    [
+     "b41b6581-fff9-475a-8b84-767b9e76b958:79:basic_3",
+     "basic_3"
+    ],
+    [
+     "b41b6581-fff9-475a-8b84-767b9e76b958:79:basic_4",
+     "basic_4"
+    ],
+    [
+     "b41b6581-fff9-475a-8b84-767b9e76b958:79:basic_5",
+     "basic_5"
+    ],
+    [
+     "b41b6581-fff9-475a-8b84-767b9e76b958:80:category_select",
+     "category_select"
+    ],
+    [
+     "b41b6581-fff9-475a-8b84-767b9e76b958:114:switch",
+     "switch"
+    ]
+   ],
+   "outputs": [
+    "75",
+    "118"
+   ]
+  },
+  "linearMode": true,
+  "ds": {
+   "scale": 1.1822315805536687,
+   "offset": [
+    -694.7381001353359,
+    775.3095883745951
+   ]
+  }
+ },
+ "version": 0.4
+}
