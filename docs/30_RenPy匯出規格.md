@@ -14,7 +14,7 @@
 | D4 | 語音是**可選**的：有 `voice/VoiceMap.json` 且音檔存在才在對白前加 `voice` 語句；沒有時行為與舊版相同（純 BGM／環境音）。 | docs/33 |
 | D5 | 專案用 **Ren'Py 啟動器建立的新專案** 當底（要它的 `gui.rpy`、`screens.rpy`）；匯出器只寫 `game/` 底下我們自己的檔案，並覆蓋範本的 `script.rpy`。 | 沒有 SDK 無法自產完整 GUI；覆蓋範圍小而明確 |
 | D6 | 缺的素材一律由「佔位素材產生器」補成純色圖；真素材放進 `works/<book>/assets/` 後重新匯出即可取代。 | 沒美術也能完整玩過 |
-| D7 | 字型由使用者提供（OFL 授權的繁中字型，如思源宋體）；匯出器複製成 `game/fonts/vn_font.<ext>` 並設定 GUI 字型；可先用字型 subset 工具縮小。 | Ren'Py 預設字型沒有中文 |
+| D7 | 字型由使用者提供（OFL 授權的繁中字型，如思源宋體）；匯出器複製成 `game/fonts/vn_font.<ext>` 並設定 GUI 字型；可先用字型 subset 工具縮小。網頁輸出頁的字型欄位存在 `build/export_settings.json` 的 `font`：空字串＝自動用 `vendor/fonts/` 裡排序第一個 `.ttf`／`.otf`，目錄裡都沒有就不讓匯出並提示選字型或放入字型檔。 | Ren'Py 預設字型沒有中文 |
 | D8 | `weather` 在 v1 不演出（沒有素材）；只用 `time_of_day` 選背景。 | 範圍控制 |
 | D9 | line_id 由 scene graph 的行號決定（`<scene_id>_l<3 位>`）；匯出器只複製 VoiceMap 引用的音檔，孤兒檔不進遊戲。 | docs/33 §3.1 |
 
@@ -28,6 +28,7 @@ python -m t2vn.export_renpy --book sample_book --chapters 1-5 --project <Ren'Py 
 - `--chapters` 沿用標註指令的寫法；章節必須已有 `scenes/chNNN.json`（沒有就用 `gold/`，都沒有就報錯）。
 - `--clean`：先刪掉上一次匯出留下的 `game/vn_*.rpy`（只刪這個前綴的檔案；其他檔案不碰）。
 - 寫入一律經 `Config.assert_writable`；不改 `works/<book>/` 裡的任何檔案。
+- `--font`：OFL 繁中字型（`.ttf`／`.otf`），複製成 `game/fonts/vn_font.<ext>` 並寫進 `vn_theme.rpy`；沒給時 `vn_export.json` 的 `font` 是 `null`（CLI 允許，遊戲中文會變方塊）。網頁輸出頁的 `run_export` 一律會解析出字型再呼叫 `export_book(font=...)`。
 
 ## 3. 輸出樹
 
@@ -128,7 +129,7 @@ label ch001_sc01:
 ```
 
 - `present`：這個檔案在匯出當下是否已存在於 `game/`（真素材已複製進去為 true）。
-- `font` 沒給 `--font` 時為 `null`。
+- `font`：沒給 `--font` 時為 `null`；透過網頁輸出頁匯出時一定有值（使用者設定或 `vendor/fonts/` 的預設候選）。
 - `shape` ∈ `tall broad small bent round`；`hue` 0–359（來自 `cast.json`）；`time_of_day` ∈ 第 6 節 enum。
 
 ## 8. 周邊工具（外包，介面固定）
@@ -161,8 +162,8 @@ label ch001_sc01:
 - `next` 為 `end_*` → `jump vn_end`；`next` 指向沒有一起匯出的場 → 警告並 `jump vn_end`；沒有 `next` → 下一個匯出的章，沒有則 `vn_end`。
 - 不在 cast.json 的說話者：角色名用 id 並警告；說話者不在場上時不會為了換表情而叫出立繪。
 - 字型以 `style default / gui_text / say_label / say_dialogue / input / button_text / label_text` 設定（未在真實 GUI 範本驗證）。
+- 網頁輸出頁（2026-12）：設定多了 `font` 欄位（`PUT /api/books/{book_id}/export/settings` 的 body 可帶 `font`；省略＝保留舊值）。`overview` 另回 `settings.font` 與 `font_candidates`（`<project_root>/vendor/fonts` 的 `.ttf`／`.otf`，每筆 `{name, path}`）。`run_export` 用設定字型，空的話用第一個候選，候選也沒有就丟 `ExportStudioError` 請使用者到輸出頁選字型或把 OFL 繁中字型放進 `vendor/fonts`；回傳摘要多了 `font`。匯出後會用 `fontsubset.missing_chars` 比對書中用到的字，把缺字列在 `warnings`；`renpy_preflight.check_project(..., require_font=True)` 在清單沒帶字型時回報 `E_FONT`。
 - 全形空白（U+3000）保留；換行與 Tab 轉成一般空白。
 - 語音（2026-11-03）：`voice/VoiceMap.json` 有該 line_id 且 `assets/voice/...` 存在時，對白前插入
   `voice "audio/voice/<chapter>/<speaker>_<line_id>.ogg"`；只複製被引用的音檔，孤兒檔不進遊戲。
   `voices` 清單在 `vn_export.json`；`--no-voice` 可完全關閉。
-

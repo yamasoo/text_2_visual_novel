@@ -123,6 +123,19 @@ def test_manifest_checks(tmp_path):
     assert "E_CHAPTER_LABEL" in c and "E_FONT" in c
 
 
+def test_require_font_flags_missing_font(tmp_path):
+    root = make(tmp_path)
+    assert "E_FONT" not in codes(check_project(root))  # 預設不強制（CLI 舊專案不受影響）
+    c = codes(check_project(root, require_font=True))
+    assert c == ["E_FONT"] and any("字型" in i["message"] for i in check_project(root, require_font=True))
+    font = root / "game" / "fonts" / "vn_font.ttf"
+    font.parent.mkdir(parents=True)
+    font.write_bytes(b"font")
+    manifest = {**MANIFEST, "font": {"file": "fonts/vn_font.ttf", "present": True}}
+    (root / "game" / "vn_export.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert codes(check_project(root, require_font=True)) == []
+
+
 def test_non_vn_rpy_files_are_ignored(tmp_path):
     root = make(tmp_path, **{"other.rpy": "label bad name:\n\tjump nowhere\n"})
     assert check_project(root) == []

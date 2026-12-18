@@ -254,7 +254,7 @@ def annotate_chunked(ctx: ChapterContext, llm: LlmFn, book_id: str, lang: str, c
             say(f"{chapter_id}: 標註第 {index}/{total} 塊（第 {first}–{last} 段，{len(paras)} 段）...")
             part = {"index": index, "total": total, "first": first, "last": last, "all": len(chapter["paragraphs"])}
             sub = {**chapter, "paragraphs": paras}
-            sub_ctx = ChapterContext(sub, cast_doc, ctx.outline_sections, ctx.character_notes, locations, bgm, previous, part)
+            sub_ctx = ChapterContext(sub, cast_doc, ctx.outline_sections, ctx.character_notes, locations, bgm, previous, ctx.relations, part)
             try:
                 result = annotate_chapter(sub_ctx, llm, book_id, lang, max_repairs, card_roles, hooks=hooks)
             except JobStopped:

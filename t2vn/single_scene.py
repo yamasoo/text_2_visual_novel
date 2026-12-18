@@ -167,8 +167,8 @@ def plan_loop(config: Any, work: Path, item_id: str, *, prompt_text: str = "", l
             "fx（陣列，可選 blush / heartbeat / speed / rblur / mblur / zoompunch / impact / splash / vignette / onomato）。"
         )
         user_msg = json.dumps({
-            "原圖 Prompt": use_prompt[:1800],
-            "輸出格式": {
+            "image_prompt": use_prompt[:1800],
+            "output_format": {
                 "title": "專屬循環名稱（6字內）",
                 "preset_hint": matched,
                 "phases": [

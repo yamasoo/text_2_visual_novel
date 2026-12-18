@@ -378,17 +378,33 @@ async function viewEditor(bookId, number, ctx) {
   for (const [s, l] of data.flags || []) { const line = doc.scenes[s] && doc.scenes[s].lines[l]; if (line) line._flag = true; }
 
   const sourcePane = h("div", { class: "card source" });
-  const scenesPane = h("div", {});
+  const genericBox = h("div", {});
+  const sceneList = h("div", {});
+  // datalist 與來源清單不隨編輯變動：只建一次；章節內容只動 sceneList 的子節點。
+  const locs = [...new Set([...data.known_locations, ...bible.locations.map((e) => e.id)])];
+  const bgms = [...new Set([...data.known_bgm, ...bible.bgm.map((e) => e.id)])];
+  const scenesPane = h("div", {},
+    genericBox,
+    h("datalist", { id: "locs" }, locs.map((v) => h("option", { value: v }, labels.locs[v] || ""))),
+    h("datalist", { id: "bgms" }, bgms.map((v) => h("option", { value: v }, labels.bgms[v] || ""))),
+    sceneList);
   const statusChip = h("span", {});
   const issueChip = h("span", {});
   const saveBtn = h("button", { class: "primary", onclick: () => save(null) }, "存檔 (Ctrl+S)");
 
   function touch() { FE.dirty.set(true); saveBtn.textContent = "存檔 (Ctrl+S) ●"; scheduleCheck(); }
   let checkTimer = null;
+  let checkTicket = 0;
   function scheduleCheck() {
     clearTimeout(checkTimer);
+    const ticket = ++checkTicket;
     checkTimer = setTimeout(async () => {
-      try { issues = (await api(`/api/books/${bookId}/chapters/${number}/check`, { body: { doc: strip(doc) } })).issues; drawIssues(); drawSource(); } catch (_) { /* 檢查失敗不打斷編輯 */ }
+      try {
+        const result = await api(`/api/books/${bookId}/chapters/${number}/check`, { body: { doc: strip(doc) } });
+        // 等回應期間又有新改動：這份 issues 對不上現在的 doc，丟掉（新的一次檢查會接手）
+        if (ticket !== checkTicket) return;
+        issues = result.issues; drawIssues(); drawSource();
+      } catch (_) { /* 檢查失敗不打斷編輯 */ }
     }, 600);
   }
   const strip = (d) => JSON.parse(JSON.stringify(d, (k, v) => (k.startsWith("_") ? undefined : v)));
@@ -419,22 +435,79 @@ async function viewEditor(bookId, number, ctx) {
   }
   function drawSource() {
     const used = usedParas();
+    const top = sourcePane.scrollTop;
     sourcePane.replaceChildren(h("div", { class: "muted small", style: "margin-bottom:6px" }, `原文（${paragraphs.length} 段）。橘底＝還沒被任何一行用到。`),
       ...paragraphs.map((p) => h("div", { class: "para" + (used.has(p.para_no) ? "" : " unused") + (hot === p.para_no ? " hot" : ""), id: "para-" + p.para_no },
         h("span", { class: "no" }, p.para_no), h("span", {}, p.text))));
+    sourcePane.scrollTop = top;
   }
   function focusPara(no) {
     hot = no; drawSource();
     const el = document.getElementById("para-" + no); if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
-  function drawIssues() {
+  // 記住場景區裡的焦點（哪一場、哪一行、哪個欄位、選取範圍），重建後還原。
+  function captureFocus() {
+    const el = document.activeElement;
+    if (!el || !sceneList.contains(el)) return null;
+    const card = el.closest("[data-s]");
+    if (!card) return null;
+    const row = el.closest("[data-l]");
+    const rec = { s: Number(card.dataset.s), l: row ? Number(row.dataset.l) : null, field: el.dataset.field || null };
+    if (typeof el.selectionStart === "number") { rec.start = el.selectionStart; rec.end = el.selectionEnd; }
+    return rec;
+  }
+  function restoreFocus(rec) {
+    if (!rec || !rec.field) return;
+    const card = sceneList.children[rec.s];
+    if (!card) return;
+    const scope = rec.l == null ? card : card.querySelector(`.line[data-l="${rec.l}"]`);
+    const el = scope && scope.querySelector(`[data-field="${rec.field}"]`);
+    if (!el || el.disabled) return;
+    el.focus({ preventScroll: true });
+    if (typeof rec.start === "number" && el.setSelectionRange) {
+      try { el.setSelectionRange(rec.start, rec.end); } catch (_) { /* number 等欄位沒有選取範圍 */ }
+    }
+  }
+
+  function noteNodes(mine) {
+    return mine.map((i) => h("span", { class: "note " + i.level }, (i.level === "error" ? "✖ " : "⚠ ") + i.message));
+  }
+  function drawIssueHeader() {
     const errors = issues.filter((i) => i.level === "error").length, warns = issues.filter((i) => i.level === "warning").length;
     issueChip.className = chipClass(errors ? "bad" : warns ? "warn" : "ok");
     issueChip.textContent = errors ? `${errors} 個錯誤（不能存）` : warns ? `${warns} 個提醒` : "沒有問題";
     const [label, kind] = status === "none" ? ["未標註", ""] : STATE_LABEL[status];
     statusChip.className = chipClass(kind); statusChip.textContent = label;
-    drawScenes();
+  }
+  function drawGeneric() {
+    const generic = issues.filter((i) => i.scene == null);
+    genericBox.replaceChildren(...(generic.length ? [h("div", { class: "card" }, generic.map((i) => h("div", { class: "note " + i.level }, (i.level === "error" ? "✖ " : "⚠ ") + i.message)))] : []));
+  }
+  // 檢查完成時只改既有 DOM 上的標記，不重建 scenes（才不會把焦點與捲動位置洗掉）
+  function refreshIssueMarks() {
+    drawGeneric();
+    doc.scenes.forEach((scene, s) => {
+      const card = sceneList.children[s];
+      if (!card) return;
+      scene.lines.forEach((line, l) => {
+        const row = card.querySelector(`.line[data-l="${l}"]`);
+        if (!row) return;
+        const mine = issuesFor(s, l);
+        row.classList.toggle("has-error", mine.some((i) => i.level === "error"));
+        const notes = row.querySelector(".notes");
+        if (!notes) return;
+        notes.replaceChildren(...noteNodes(mine));
+        notes.hidden = !mine.length;
+      });
+    });
+  }
+
+  function drawIssues() {
+    drawIssueHeader();
+    // 「只看 flagged」時，列是否顯示本身就取決於 issues，只能重建（drawScenes 會還原焦點）
+    if (onlyFlagged) { drawScenes(); return; }
+    refreshIssueMarks();
   }
 
   function issuesFor(s, l) { return issues.filter((i) => i.scene === s && i.line === l); }
@@ -442,32 +515,45 @@ async function viewEditor(bookId, number, ctx) {
   function lineRow(scene, s, line, l) {
     const type = line.type;
     const mine = issuesFor(s, l);
-    const row = h("div", { class: `line type-${type}` + (line._flag ? " flag" : "") + (mine.some((i) => i.level === "error") ? " has-error" : "") });
+    const row = h("div", { class: `line type-${type}` + (line._flag ? " flag" : "") + (mine.some((i) => i.level === "error") ? " has-error" : ""), "data-l": l });
     const changed = () => { touch(); };
-    const typeSel = select([["narration", "旁白"], ["dialogue", "台詞"], ["direction", "演出"]], type, (v) => { convertLine(scene, line, v); changed(); drawScenes(); }, "type");
+    // 只重畫受影響的那一列；「只看 flagged」時列的去留取決於 issues／_flag，改重畫這一場
+    const redraw = (focus) => { if (onlyFlagged) drawScene(s, focus); else drawRow(s, l, focus); };
+    const typeSel = select([["narration", "旁白"], ["dialogue", "台詞"], ["direction", "演出"]], type, (v) => {
+      convertLine(scene, line, v); changed(); redraw({ s, l, field: "type" });
+    }, "type");
+    typeSel.dataset.field = "type";
     if (type === "choice") { row.append(h("div", { class: "idx" }, l + 1), h("div", {}, "選項"), h("div", { style: "grid-column:3/-1" }, "（互動選項請直接編輯檔案；編輯器暫不支援）")); return row; }
-    const speaker = type === "dialogue" ? select(charPairs, line.speaker, (v) => { line.speaker = v; line._flag = false; changed(); drawScenes(); }) : h("span", {});
+    let speaker = h("span", {});
+    if (type === "dialogue") {
+      speaker = select(charPairs, line.speaker, (v) => { line.speaker = v; line._flag = false; changed(); redraw({ s, l, field: "speaker" }); });
+      speaker.dataset.field = "speaker";
+    }
     const expr = type === "dialogue" && line.speaker !== "player" ? select(EXPRS, line.expr || "neutral", (v) => { line.expr = v; changed(); }) : h("span", {});
+    if (expr.tagName === "SELECT") expr.dataset.field = "expr";
     if (type === "direction") {
-      row.append(h("div", { class: "idx" }, l + 1), typeSel, select(EFFECTS, line.effect || "none", (v) => { line.effect = v; changed(); }), h("span", {}), h("span", {}), h("span", {}), acts());
+      const effectSel = select(EFFECTS, line.effect || "none", (v) => { line.effect = v; changed(); });
+      effectSel.dataset.field = "effect";
+      row.append(h("div", { class: "idx" }, l + 1), typeSel, effectSel, h("span", {}), h("span", {}), h("span", {}), acts());
     } else {
       const count = h("div", { class: "count" + ((line.text || "").length > 90 ? " over" : "") }, `${(line.text || "").length}/90`);
-      const text = h("textarea", { rows: 1, oninput: (e) => { line.text = e.target.value; count.textContent = `${line.text.length}/90`; count.className = "count" + (line.text.length > 90 ? " over" : ""); autosize(e.target); changed(); } });
+      const text = h("textarea", { rows: 1, "data-field": "text", oninput: (e) => { line.text = e.target.value; count.textContent = `${line.text.length}/90`; count.className = "count" + (line.text.length > 90 ? " over" : ""); autosize(e.target); changed(); } });
       text.value = line.text || ""; setTimeout(() => autosize(text), 0);
-      const para = h("input", { type: "number", min: 1, max: paragraphs.length, value: line.source_para, style: "width:54px", title: "來源段落", oninput: (e) => { line.source_para = Number(e.target.value); changed(); }, onfocus: () => focusPara(line.source_para) });
+      const para = h("input", { type: "number", min: 1, max: paragraphs.length, value: line.source_para, style: "width:54px", title: "來源段落", "data-field": "para", oninput: (e) => { line.source_para = Number(e.target.value); changed(); }, onfocus: () => focusPara(line.source_para) });
       const cell = h("div", { class: "textcell" }, text, count);
       if (type === "narration") row.append(h("div", { class: "idx" }, l + 1), typeSel, cell, para, acts());
       else row.append(h("div", { class: "idx" }, (line._flag ? "?" : "") + (l + 1)), typeSel, speaker, expr, cell, para, acts());
     }
     function acts() {
       return h("div", { class: "acts" },
-        h("button", { class: "ghost sm", title: "上移", disabled: l === 0, onclick: () => { move(scene.lines, l, -1); changed(); drawScenes(); } }, "↑"),
-        h("button", { class: "ghost sm", title: "下移", disabled: l === scene.lines.length - 1, onclick: () => { move(scene.lines, l, 1); changed(); drawScenes(); } }, "↓"),
-        h("button", { class: "ghost sm", title: "在下面新增一行旁白", onclick: () => { scene.lines.splice(l + 1, 0, { type: "narration", text: "", source_para: line.source_para || 1 }); changed(); drawScenes(); } }, "＋"),
-        h("button", { class: "ghost sm", title: "從這一行開始另成一場", disabled: l === 0, onclick: () => splitScene(s, l) }, "✂"),
-        h("button", { class: "ghost sm", title: "刪除這一行", onclick: () => { scene.lines.splice(l, 1); changed(); drawScenes(); } }, "✕"));
+        // 上移／下移會換到別列、新增／刪除會位移後面各列的索引：整場重畫（只動這一場）
+        h("button", { class: "ghost sm", title: "上移", "data-field": "up", disabled: l === 0, onclick: () => { const f = captureFocus(); move(scene.lines, l, -1); changed(); drawScene(s, f && { ...f, l: l - 1 }); } }, "↑"),
+        h("button", { class: "ghost sm", title: "下移", "data-field": "down", disabled: l === scene.lines.length - 1, onclick: () => { const f = captureFocus(); move(scene.lines, l, 1); changed(); drawScene(s, f && { ...f, l: l + 1 }); } }, "↓"),
+        h("button", { class: "ghost sm", title: "在下面新增一行旁白", "data-field": "add", onclick: () => { scene.lines.splice(l + 1, 0, { type: "narration", text: "", source_para: line.source_para || 1 }); changed(); drawScene(s, { s, l: l + 1, field: "text" }); } }, "＋"),
+        h("button", { class: "ghost sm", title: "從這一行開始另成一場", "data-field": "split", disabled: l === 0, onclick: () => splitScene(s, l) }, "✂"),
+        h("button", { class: "ghost sm", title: "刪除這一行", "data-field": "del", onclick: () => { const f = captureFocus(); scene.lines.splice(l, 1); changed(); drawScene(s, f && { ...f, l: Math.min(l, scene.lines.length - 1) }); } }, "✕"));
     }
-    if (mine.length) row.append(h("div", { class: "notes" }, mine.map((i) => h("span", { class: "note " + i.level }, (i.level === "error" ? "✖ " : "⚠ ") + i.message))));
+    row.append(h("div", { class: "notes", hidden: !mine.length }, noteNodes(mine)));
     return row;
   }
 
@@ -484,55 +570,85 @@ async function viewEditor(bookId, number, ctx) {
   const autosize = (el) => { el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; };
 
   function splitScene(s, l) {
+    const active = captureFocus();
     const scene = doc.scenes[s];
     const copy = JSON.parse(JSON.stringify(scene));
     copy.title = undefined; delete copy.title;
     copy.lines = scene.lines.splice(l);
     copy.cast = JSON.parse(JSON.stringify(scene.cast || []));
     doc.scenes.splice(s + 1, 0, copy);
-    touch(); drawScenes();
+    // 被切走的行（含原本的焦點列）現在在新的一場；其餘留在原場。
+    const target = active && (active.l != null && active.l >= l ? { ...active, s: s + 1, l: active.l - l } : active);
+    touch(); drawScenes(target);
   }
   function mergeNext(s) {
+    const active = captureFocus();
     const a = doc.scenes[s], b = doc.scenes[s + 1];
+    const base = a.lines.length;
     a.lines.push(...b.lines);
     for (const m of b.cast || []) if (!(a.cast || []).some((x) => x.char_id === m.char_id)) a.cast.push(m);
     doc.scenes.splice(s + 1, 1);
-    touch(); drawScenes();
+    const target = active && (active.l != null && active.s === s + 1 ? { ...active, s, l: base + active.l } : active);
+    touch(); drawScenes(target);
   }
 
   function sceneCard(scene, s) {
     const title = (scene.title && scene.title[lang]) || "";
+    const titleInput = h("input", { class: "title", value: title, placeholder: "場名", "data-field": "title", oninput: (e) => { scene.title = e.target.value ? { [lang]: e.target.value } : undefined; if (!scene.title) delete scene.title; touch(); } });
+    const locInput = h("input", { value: scene.location_id, list: "locs", title: "地點 id（英文）", "data-field": "location", oninput: (e) => { scene.location_id = e.target.value.trim(); touch(); } });
+    const timeSel = select(TIMES, scene.time_of_day, (v) => { scene.time_of_day = v; touch(); });
+    timeSel.dataset.field = "time";
+    const weatherSel = select(WEATHER, scene.weather || "", (v) => { v ? (scene.weather = v) : delete scene.weather; touch(); });
+    weatherSel.dataset.field = "weather";
+    const bgmInput = h("input", { value: scene.bgm || "", list: "bgms", placeholder: "bgm id", title: "背景音樂 id（英文）", "data-field": "bgm", oninput: (e) => { e.target.value.trim() ? (scene.bgm = e.target.value.trim()) : delete scene.bgm; touch(); } });
     const head = h("div", { class: "scene-head" },
-      h("strong", {}, `場 ${s + 1}`),
-      h("input", { class: "title", value: title, placeholder: "場名", oninput: (e) => { scene.title = e.target.value ? { [lang]: e.target.value } : undefined; if (!scene.title) delete scene.title; touch(); } }),
-      h("input", { value: scene.location_id, list: "locs", title: "地點 id（英文）", oninput: (e) => { scene.location_id = e.target.value.trim(); touch(); } }),
-      select(TIMES, scene.time_of_day, (v) => { scene.time_of_day = v; touch(); }),
-      select(WEATHER, scene.weather || "", (v) => { v ? (scene.weather = v) : delete scene.weather; touch(); }),
-      h("input", { value: scene.bgm || "", list: "bgms", placeholder: "bgm id", title: "背景音樂 id（英文）", oninput: (e) => { e.target.value.trim() ? (scene.bgm = e.target.value.trim()) : delete scene.bgm; touch(); } }),
+      h("strong", {}, `場 ${s + 1}`), titleInput, locInput, timeSel, weatherSel, bgmInput,
       h("span", { class: "grow" }),
-      h("button", { class: "ghost sm", disabled: s === 0, onclick: () => { move(doc.scenes, s, -1); touch(); drawScenes(); } }, "↑場"),
-      h("button", { class: "ghost sm", disabled: s === doc.scenes.length - 1, onclick: () => { move(doc.scenes, s, 1); touch(); drawScenes(); } }, "↓場"),
-      h("button", { class: "ghost sm", disabled: s === doc.scenes.length - 1, onclick: () => mergeNext(s) }, "與下一場合併"),
-      h("button", { class: "ghost sm", disabled: doc.scenes.length === 1, onclick: async () => { if (await FE.confirm("刪除整場？", { danger: true, ok: "刪除" })) { doc.scenes.splice(s, 1); touch(); drawScenes(); } } }, "刪除場"));
+      h("button", { class: "ghost sm", "data-field": "scene_up", disabled: s === 0, onclick: () => { const f = captureFocus(); move(doc.scenes, s, -1); touch(); drawScenes(f && { ...f, s: s - 1 }); } }, "↑場"),
+      h("button", { class: "ghost sm", "data-field": "scene_down", disabled: s === doc.scenes.length - 1, onclick: () => { const f = captureFocus(); move(doc.scenes, s, 1); touch(); drawScenes(f && { ...f, s: s + 1 }); } }, "↓場"),
+      h("button", { class: "ghost sm", "data-field": "scene_merge", disabled: s === doc.scenes.length - 1, onclick: () => mergeNext(s) }, "與下一場合併"),
+      h("button", { class: "ghost sm", "data-field": "scene_del", disabled: doc.scenes.length === 1, onclick: async () => { if (await FE.confirm("刪除整場？", { danger: true, ok: "刪除" })) { doc.scenes.splice(s, 1); touch(); drawScenes(null); } } }, "刪除場"));
     const present = new Set((scene.cast || []).map((m) => m.char_id));
-    const cast = h("div", { class: "scene-cast" }, h("span", { class: "muted" }, "出場："),
-      ...(scene.cast || []).map((m, i) => h("span", { class: "member" }, (chars[m.char_id]?.names[lang]) || m.char_id,
-        select(EXPRS, m.expr || "neutral", (v) => { m.expr = v; touch(); }), select(POS, m.pos || "center", (v) => { m.pos = v; touch(); }),
-        h("button", { class: "ghost sm", onclick: () => { scene.cast.splice(i, 1); touch(); drawScenes(); } }, "✕"))),
-      select([["", "＋加入角色"], ...charPairs.filter(([id]) => id !== "player" && !present.has(id))], "", (v) => { if (v) { scene.cast.push({ char_id: v, expr: "neutral", pos: "center" }); touch(); drawScenes(); } }));
+    const members = (scene.cast || []).map((m, i) => {
+      const exprSel = select(EXPRS, m.expr || "neutral", (v) => { m.expr = v; touch(); });
+      exprSel.dataset.field = "cast_expr_" + i;
+      const posSel = select(POS, m.pos || "center", (v) => { m.pos = v; touch(); });
+      posSel.dataset.field = "cast_pos_" + i;
+      return h("span", { class: "member" }, (chars[m.char_id]?.names[lang]) || m.char_id, exprSel, posSel,
+        h("button", { class: "ghost sm", "data-field": "cast_del_" + i, onclick: () => { scene.cast.splice(i, 1); touch(); drawScene(s, null); } }, "✕"));
+    });
+    const addSel = select([["", "＋加入角色"], ...charPairs.filter(([id]) => id !== "player" && !present.has(id))], "", (v) => { if (v) { scene.cast.push({ char_id: v, expr: "neutral", pos: "center" }); touch(); drawScene(s); } });
+    addSel.dataset.field = "cast_add";
+    const cast = h("div", { class: "scene-cast" }, h("span", { class: "muted" }, "出場："), ...members, addSel);
     const lines = scene.lines.map((line, l) => ({ line, l })).filter(({ line, l }) => !onlyFlagged || line._flag || issuesFor(s, l).length)
       .map(({ line, l }) => lineRow(scene, s, line, l));
-    return h("div", { class: "scene" }, head, cast, ...(lines.length ? lines : [h("div", { class: "muted small", style: "padding:10px" }, "（沒有符合的行）")]));
+    return h("div", { class: "scene", "data-s": s }, head, cast, ...(lines.length ? lines : [h("div", { class: "muted small", style: "padding:10px" }, "（沒有符合的行）")]));
   }
-  function drawScenes() {
-    const generic = issues.filter((i) => i.scene == null);
-    scenesPane.replaceChildren(
-      ...(generic.length ? [h("div", { class: "card" }, generic.map((i) => h("div", { class: "note " + i.level }, (i.level === "error" ? "✖ " : "⚠ ") + i.message)))] : []),
-      h("datalist", { id: "locs" }, [...new Set([...data.known_locations, ...bible.locations.map((e) => e.id)])].map((v) => h("option", { value: v }, labels.locs[v] || ""))),
-      h("datalist", { id: "bgms" }, [...new Set([...data.known_bgm, ...bible.bgm.map((e) => e.id)])].map((v) => h("option", { value: v }, labels.bgms[v] || ""))),
-      ...doc.scenes.map(sceneCard));
+  // 只重畫一場（場內改動）；場數/順序有變時才整章重建，兩者都會還原焦點。
+  function drawScene(s, focus) {
+    const active = focus === undefined ? captureFocus() : focus;
+    const old = sceneList.children[s];
+    if (!old || !doc.scenes[s]) { drawScenes(active); return; }
+    old.replaceWith(sceneCard(doc.scenes[s], s));
+    restoreFocus(active);
   }
-  function drawAll() { drawIssues(); drawSource(); }
+  // 只重畫一列（改型別／說話者）；列不存在時退回重畫這一場。
+  function drawRow(s, l, focus) {
+    const scene = doc.scenes[s];
+    const card = sceneList.children[s];
+    const old = card && card.querySelector(`.line[data-l="${l}"]`);
+    if (!scene || !old || !scene.lines[l]) { drawScene(s, focus); return; }
+    const active = focus === undefined ? captureFocus() : focus;
+    old.replaceWith(lineRow(scene, s, scene.lines[l], l));
+    restoreFocus(active);
+  }
+  function drawScenes(focus) {
+    const active = focus === undefined ? captureFocus() : focus;
+    drawGeneric();
+    sceneList.replaceChildren(...doc.scenes.map(sceneCard));
+    restoreFocus(active);
+  }
+  function drawAll() { drawIssueHeader(); drawScenes(); drawSource(); }
 
   const prev = number > 1 ? h("a", { href: `#/book/${bookId}/ch/${number - 1}` }, "← 上一章") : "";
   const next = book.chapters.some((c) => c.chapter_no === number + 1) ? h("a", { href: `#/book/${bookId}/ch/${number + 1}` }, "下一章 →") : "";

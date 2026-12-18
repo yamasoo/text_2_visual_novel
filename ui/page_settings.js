@@ -288,7 +288,7 @@ FE.PAGES.settings = async (ctx) => {
         } }, "測試連線"),
         h("button", { class: "sm", onclick: async () => {
           testOut.style.color = ""; testOut.textContent = "抓清單…";
-          try { comfyModels = await FE.api(`/api/settings/comfyui/models?base_url=${encodeURIComponent(form.comfyui.base_url)}`);
+          try { comfyModels = await FE.api("/api/settings/comfyui/models", { method: "POST", body: { base_url: form.comfyui.base_url } });
             const counts = ["unet", "clip", "vae", "lora"].map((k) => `${k} ${(comfyModels[k] || []).length}`).join("／");
             testOut.style.color = "var(--ok)"; testOut.textContent = "✔ 抓到 " + counts; drawComfy();
           } catch (error) { testOut.style.color = "var(--bad)"; testOut.textContent = "✖ " + error.message; }

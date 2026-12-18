@@ -487,7 +487,7 @@ const legacyComicPage = async (ctx) => {
           h("button", { class: "sm ghost", onclick: async () => {
             loraFetchStatus.textContent = "抓清單中…";
             try {
-              const m = await api("/api/settings/comfyui/models");
+              const m = await api("/api/settings/comfyui/models", { method: "POST", body: {} });
               projComfyLoras = (m && m.lora) || [];
               loraFetchStatus.textContent = `✔ 抓到 ${projComfyLoras.length} 個 LoRA`;
               drawProjLoras();

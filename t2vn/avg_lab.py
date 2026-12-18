@@ -255,17 +255,17 @@ def build_messages(meta: dict[str, Any], rating: str = "all", with_diffs: bool =
                        "/".join(CLOSEUP_MOODS)),
     }
     user = {
-        "圖片提示詞": positive,
-        "補充描述": meta.get("text") or "",
-        "題材判斷": meta.get("info", {}).get("label"),
-        "光效區域": [{"id": sp["id"], "box": sp["box"], "color": sp["color"]} for sp in (meta.get("spots") or [])],
-        "題材注意": ("主體是機器人／機械，不是人：差分只能改機械部位（感應器或眼燈發光、裝甲板、武器、噴口火花），"
+        "image_prompt": positive,
+        "extra_description": meta.get("text") or "",
+        "genre_label": meta.get("info", {}).get("label"),
+        "fx_spots": [{"id": sp["id"], "box": sp["box"], "color": sp["color"]} for sp in (meta.get("spots") or [])],
+        "genre_notes": ("主體是機器人／機械，不是人：差分只能改機械部位（感應器或眼燈發光、裝甲板、武器、噴口火花），"
                      "不要寫 face、eyes、expression、smile 這類人臉用語，group 不要用 expression。"
                      if meta.get("info", {}).get("genre") in NONHUMAN_GENRES else ""),
-        "畫面尺寸": size,
-        "可含成人向差分": rating == "r18",
-        "差分": "使用者不要差分：diffs 一律給空陣列，script 的步驟不要寫 set，改用特效與 closeups 表現。" if not with_diffs else "",
-        "輸出格式": spec,
+        "image_size": size,
+        "allow_adult_diffs": rating == "r18",
+        "diffs_policy": "使用者不要差分：diffs 一律給空陣列，script 的步驟不要寫 set，改用特效與 closeups 表現。" if not with_diffs else "",
+        "output_format": spec,
     }
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
 

@@ -1,4 +1,4 @@
-"""唯讀讀取 novel-studio 格式的書資料（章綱、角色卡、名詞表）。
+"""唯讀讀取 novel-studio 格式的書資料（章綱、角色卡、名詞表、角色關係）。
 
 規則：
 - 程式裡沒有中文欄位名；所有中文 key／標題／enum 值都來自 ``config/source_field_map.json``。
@@ -80,6 +80,18 @@ class Glossary:
 
 
 # ---------------------------------------------------------------- 低階解析
+
+
+@dataclass(frozen=True)
+class Relation:
+    """一個方向的關係：``who`` 對 ``toward``。``end_chapter`` 是關係改變的那一章，None 表示還有效。"""
+
+    who: str
+    toward: str
+    relationship: str
+    attitude: str
+    start_chapter: int | None
+    end_chapter: int | None
 
 
 def detect_layout(book_dir: str | Path, field_map: dict[str, Any] | None = None) -> str:
@@ -353,6 +365,47 @@ def read_glossary(book_dir: str | Path, field_map: dict[str, Any] | None = None)
     if header is None:
         raise SourceError(f"{where}: glossary table header not found")
     return Glossary(terms=terms, duplicates=duplicates)
+
+
+# ---------------------------------------------------------------- 角色關係
+
+
+def read_relations(book_dir: str | Path, field_map: dict[str, Any] | None = None) -> list[Relation]:
+    """讀角色關係表。這個檔是選用的：沒有檔案或只有空表回傳空清單；表頭認不得丟 SourceError。"""
+    fm = field_map or load_field_map()
+    path = Path(book_dir) / source_paths_for(book_dir, fm)["relations_file"]
+    if not path.is_file():
+        return []
+    where, columns = path.name, fm["relation_columns"]
+    header: list[str] | None = None
+    result: list[Relation] = []
+
+    def chapter(value: str) -> int | None:
+        match = re.search(r"\d+", value)
+        return int(match.group()) if match else None
+
+    for line in _read(path).splitlines():
+        if not line.strip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip()[1:].removesuffix("|").split("|")]
+        if header is None:
+            unknown = [c for c in cells if c not in columns]
+            if unknown:
+                raise SourceError(f"{where}: unmapped relation column {unknown[0]!r}; add it to source_field_map.json")
+            header = [columns[c] for c in cells]
+            missing = {"who", "toward", "attitude"} - set(header)
+            if missing:
+                raise SourceError(f"{where}: relation table is missing {sorted(missing)}")
+            continue
+        if all(set(c) <= set("-: ") for c in cells):
+            continue
+        if len(cells) != len(header):
+            raise SourceError(f"{where}: table row has {len(cells)} cells, expected {len(header)}: {line.strip()[:40]}")
+        row = dict(zip(header, cells))
+        if row["who"] and row["toward"]:
+            result.append(Relation(row["who"], row["toward"], row.get("relationship", ""), row["attitude"],
+                                   chapter(row.get("start_chapter", "")), chapter(row.get("end_chapter", ""))))
+    return result
 
 
 # ---------------------------------------------------------------- CLI

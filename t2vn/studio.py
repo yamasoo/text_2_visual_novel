@@ -622,6 +622,18 @@ class Studio:
             notes.setdefault(name, text)
         return outlines, notes, roles
 
+    def relations(self, book_id: str) -> tuple[list[Any], str]:
+        """(書庫的角色關係, 讀不到時的原因)。匯入檔案的書、沒有關係表的書都是空清單、沒有原因。"""
+        from .source_reader import read_relations
+
+        library = self.library_dir(book_id)
+        if library is None:
+            return [], ""
+        try:
+            return read_relations(library), ""
+        except SourceError as exc:
+            return [], str(exc)
+
     # ------------------------------------------------------------ 原型
 
     def build_prototype(self, book_id: str, numbers: list[int] | None = None) -> dict[str, Any]:

@@ -38,8 +38,8 @@ RULE_MISSING_ENCODING = "missing_encoding"
 RULE_NON_ASCII_FILENAME = "non_ascii_filename"
 RULE_SYNTAX_ERROR = "syntax_error"
 
-# 這個檔案本身就是例外：欄位對照檔的 key 依規格一定是中文。
-DEFAULT_ALLOW: tuple[str, ...] = ("config/source_field_map.json",)
+# 這兩個檔案本身就是例外：欄位對照檔的 key 依規格一定是中文；公開版翻譯表用中文原稿標題當查找 key。
+DEFAULT_ALLOW: tuple[str, ...] = ("config/source_field_map.json", "tools/public_i18n.py")
 
 # Windows 磁碟路徑、/home/、/Users/、UNC 路徑。
 PATH_PATTERN = re.compile(r"^([A-Za-z]:[\\/]|/(home|Users)/|\\\\)")

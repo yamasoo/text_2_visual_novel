@@ -18,3 +18,4 @@ openpyxl>=3.1
 # 選用：動態場景影片／動圖輸出（t2vn_scene\render.py；另需 ffmpeg）。不裝也能產出 HTML 與 Wallpaper Engine 專案
 # playwright>=1.40
 opencv-python-headless>=4.8   # 單圖動態場景（人物分離）用
+scipy>=1.11   # 單圖動態場景（清霧氣與影子，t2vn_scene/scene_core.py）

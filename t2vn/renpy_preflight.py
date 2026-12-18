@@ -169,8 +169,8 @@ def _check_layout(name: str, raw: str, line_no: int) -> list[Issue]:
     return []
 
 
-def _check_manifest(game: Path, labels: set[str]) -> list[Issue]:
-    """``vn_export.json`` 的檢查：可讀性、章 label、字型檔。"""
+def _check_manifest(game: Path, labels: set[str], require_font: bool = False) -> list[Issue]:
+    """``vn_export.json`` 的檢查：可讀性、章 label、字型檔（``require_font`` 時沒字型算 error）。"""
     path = game / EXPORT_FILE
     try:
         data = json.loads(path.read_text(encoding=UTF8))
@@ -198,6 +198,16 @@ def _check_manifest(game: Path, labels: set[str]) -> list[Issue]:
                     )
                 )
     font = data.get("font")
+    if require_font and not (isinstance(font, dict) and font.get("present") is True and font.get("file")):
+        issues.append(
+            _issue(
+                "error",
+                "E_FONT",
+                EXPORT_FILE,
+                0,
+                "匯出清單沒有帶字型（font 為空）；請選一個 .ttf／.otf 中文字型再匯出，否則中文會顯示成方塊",
+            )
+        )
     if isinstance(font, dict) and font.get("present") is True:
         font_file = font.get("file")
         if not isinstance(font_file, str) or not (game / font_file).is_file():
@@ -213,14 +223,14 @@ def _check_manifest(game: Path, labels: set[str]) -> list[Issue]:
     return issues
 
 
-def check_project(project_dir: Path | str) -> list[Issue]:
+def check_project(project_dir: Path | str, *, require_font: bool = False) -> list[Issue]:
     """檢查 ``<project>/game``，回傳問題清單（依檔名、行號、code 排序）。
 
     error：缺 ``start``／``vn_end`` label、label 重複或名稱不合法、``jump`` 目標不存在、
     縮排用 Tab 或不是 4 的倍數、字串沒關、單獨的 ``[``、台詞用到沒 ``define`` 的
     ``c_*``、``scene``／``show`` 用到沒宣告的圖、``play`` 的音檔不存在、``image``
     名稱含非 ASCII、``vn_export.json`` 讀不到或壞掉、清單裡的章 label 不存在、清單裡
-    font 標 present 但檔案不存在。
+    font 標 present 但檔案不存在；``require_font=True`` 時 font 為空也算 error（網頁匯出用）。
     warning：``image`` 指向的圖檔不存在（可用佔位素材補）、台詞含 ``%``。
     """
     game = Path(project_dir) / GAME_DIR_NAME
@@ -410,7 +420,7 @@ def check_project(project_dir: Path | str) -> list[Issue]:
                 )
             )
 
-    issues.extend(_check_manifest(game, set(labels)))
+    issues.extend(_check_manifest(game, set(labels), require_font=require_font))
     return sorted(issues, key=lambda item: (item["file"], item["line"], item["code"]))
 
 

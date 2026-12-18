@@ -498,13 +498,13 @@ def _build_outline_messages(meta: dict[str, Any], *, rating: str = "all", scene_
     # 長文取頭中尾代表或全文（第一階段不需輸出逐句台詞，最多給 6500 字摘要即可精準切幕）
     prose_view = prose if len(prose) <= 6500 else (prose[:3200] + "\n\n...（中段續接）...\n\n" + prose[-3000:])
     user_payload = {
-        "標題": meta["title"],
-        "目標幕數": max(2, min(MAX_SCENES, int(scene_count))),
-        "允許成人向（r18）": rating == "r18",
-        "角色與背景設定": (meta.get("setup_text") or "")[:1500],
-        "參考英文標籤": _strip_viewer_gaze(meta.get("reference_tags") or [])[:32],
-        "小說正文": prose_view,
-        "輸出格式": {
+        "title": meta["title"],
+        "scene_count": max(2, min(MAX_SCENES, int(scene_count))),
+        "allow_adult_r18": rating == "r18",
+        "characters_and_setting": (meta.get("setup_text") or "")[:1500],
+        "reference_tags": _strip_viewer_gaze(meta.get("reference_tags") or [])[:32],
+        "novel_text": prose_view,
+        "output_format": {
             "aspect": "landscape",
             "cast": [{"id": "english_id", "name": "中文名", "role": "主角/配角", "gender": "female 或 male", "core_tags": "mature woman, long black hair, dark eyes, large breasts", "default_outfit": "office lady, tight silk dress"}],
             "locations": [{"id": "bg_01", "name": "地點與時段", "description": "Dimly lit late-night cocktail bar interior with neon reflections on glass counter", "tags": "bar counter, dimly lit bar, neon lights, bottles, night"}],
@@ -561,15 +561,15 @@ def _build_scene_beat_messages(
         for c in cast_list if c["id"] in (scene_stub.get("characters") or [])
     ]
     user_payload = {
-        "幕次": f"第 {scene_idx} / {total_scenes} 幕（{scene_stub.get('id')}：{scene_stub.get('title')}）",
-        "出圖引擎": prompt_engine,
-        "允許成人向（r18）": rating == "r18",
-        "本幕地點": location,
-        "本幕出場角色": chars_info,
-        "本幕服裝階段": scene_stub.get("clothing_state") or "clothed",
-        "本幕服裝覆寫": scene_stub.get("outfit_overrides") or {},
-        "本幕原作正文": prose_chunk[:3200],
-        "輸出格式": {
+        "scene_progress": f"第 {scene_idx} / {total_scenes} 幕（{scene_stub.get('id')}：{scene_stub.get('title')}）",
+        "prompt_engine": prompt_engine,
+        "allow_adult_r18": rating == "r18",
+        "location": location,
+        "characters": chars_info,
+        "clothing_state": scene_stub.get("clothing_state") or "clothed",
+        "outfit_overrides": scene_stub.get("outfit_overrides") or {},
+        "novel_excerpt": prose_chunk[:3200],
+        "output_format": {
             "natural_language": "Medium two-shot in a dimly lit bar. On the left, the black-haired woman leans closer with a teasing smile, facing right toward the muscular man on the right who gazes back intently.",
             "scene_tags": "medium shot, leaning forward, teasing smile, looking at another, eye contact, facing each other, warm rim lighting",
             "script": [
@@ -1470,9 +1470,10 @@ def promote_to_book(config: Any, lab_work: Path, short_id: str, *, book_id: str 
 # ───────────────────────── 6. 短篇一鍵匯出 Ren'Py（.rpy ＋ 主圖 ＋ Cut-in，一般向／成人向分軌） ─────────────────────────
 
 def _rpy_escape(text: str) -> str:
+    backslash = "\\"
     return (
         str(text or "")
-        .replace("\\", "\\\\")
+        .replace(backslash, backslash * 2)
         .replace('"', '\\"')
         .replace("\n", "\\n")
         .replace("[", "[[")

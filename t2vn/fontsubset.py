@@ -117,6 +117,25 @@ def _validate_paths(src: Path, dst: Path) -> None:
         raise ValueError(f"無法解析路徑：{exc}") from exc
 
 
+def missing_chars(font: Path | str, chars: str) -> str:
+    """回報 ``chars`` 裡字型沒有的字（不含空白），依字碼排序；不做 subset。
+
+    字型讀不了（不存在、不是單一字型檔）丟 ``ValueError``。
+    """
+    path = Path(font)
+    if not path.is_file():
+        raise ValueError(f"找不到字型：{path}")
+    try:
+        font_obj = TTFont(str(path))
+    except Exception as exc:  # fontTools 對壞檔會丟各種例外
+        raise ValueError(f"讀不了字型（不是單一字型檔？）：{path}") from exc
+    try:
+        cmap = font_obj.getBestCmap() or {}
+    finally:
+        font_obj.close()
+    return "".join(char for char in sorted(set(chars)) if ord(char) not in cmap and not char.isspace())
+
+
 def subset_font(src: Path, dst: Path, chars: str) -> dict[str, Any]:
     """把 ``src`` 字型縮成只含 ``chars`` 的字，寫到 ``dst``，回傳統計。
 

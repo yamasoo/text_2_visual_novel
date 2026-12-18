@@ -1,6 +1,6 @@
 """「輸出」頁後端：標題素材、匯出到 Ren'Py 專案、自動驗收、報告檢視。
 
-設定存在 ``works/<book>/build/export_settings.json``（Ren'Py SDK 路徑、專案資料夾）；
+設定存在 ``works/<book>/build/export_settings.json``（Ren'Py SDK 路徑、專案資料夾、字型檔）；
 驗收報告放 ``works/<book>/build/reports/verify_<時間>/``。
 """
 
@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import art_gen, asset_manifest, export_renpy, package_renpy, verify_renpy
+from . import art_gen, asset_manifest, export_renpy, fontsubset, package_renpy, renpy_preflight, verify_renpy
 from .errors import T2vnError
 
 SETTINGS_FILE = "export_settings.json"
@@ -19,6 +19,8 @@ REPORTS_DIR = "reports"
 DIST_DIR = "dist"
 REPORT_KEEP = 10
 AUDIO_EXTS = (".opus", ".ogg", ".mp3", ".wav", ".flac")
+FONT_EXTS = (".ttf", ".otf")
+VENDOR_FONT_PARTS = ("vendor", "fonts")
 
 
 class ExportStudioError(T2vnError):
@@ -44,15 +46,54 @@ def default_project(work: Path, book_id: str) -> Path:
 def load_settings(work: Path, book_id: str) -> dict[str, str]:
     data = _read_json(build_dir(work) / SETTINGS_FILE, {})
     data = data if isinstance(data, dict) else {}
-    return {"sdk": str(data.get("sdk") or ""), "project": str(data.get("project") or default_project(work, book_id))}
+    return {"sdk": str(data.get("sdk") or ""), "project": str(data.get("project") or default_project(work, book_id)),
+            "font": str(data.get("font") or "")}
 
 
-def save_settings(config: Any, work: Path, book_id: str, sdk: str, project: str) -> dict[str, str]:
+def _font_error(value: str) -> ExportStudioError:
+    return ExportStudioError(f"字型檔不存在或不是 .ttf／.otf：{value}（請到輸出頁重新選字型）")
+
+
+def _resolve_font_value(config: Any, raw: str) -> Path:
+    """把使用者填的字型（完整路徑或 vendor/fonts 檔名）解析成存在的字型檔。"""
+    path = Path(raw)
+    if not path.is_file() and path.suffix.lower() in FONT_EXTS:
+        candidate = Path(config.project_root).joinpath(*VENDOR_FONT_PARTS, path.name)
+        if candidate.is_file():
+            path = candidate
+    if path.suffix.lower() not in FONT_EXTS or not path.is_file():
+        raise _font_error(raw)
+    return path
+
+
+def font_candidates(root: Path | str) -> list[dict[str, str]]:
+    """``<project_root>/vendor/fonts`` 裡可用的字型（依檔名排序）；沒有資料夾回空清單。"""
+    folder = Path(root).joinpath(*VENDOR_FONT_PARTS)
+    if not folder.is_dir():
+        return []
+    return [{"name": path.name, "path": str(path)} for path in sorted(folder.iterdir(), key=lambda p: p.name.lower())
+            if path.is_file() and path.suffix.lower() in FONT_EXTS]
+
+
+def _infer_project_root(work: Path) -> Path:
+    """沒有 config 時（overview）由 ``<project_root>/works/<book>`` 反推專案根目錄。"""
+    work = Path(work)
+    return work.parents[1] if len(work.parents) > 1 else work.parent
+
+
+def save_settings(config: Any, work: Path, book_id: str, sdk: str, project: str, font: str | None = None) -> dict[str, str]:
+    """存設定；``font=None`` 保留舊字型值，空字串代表清除（匯出時改用預設候選）。"""
     sdk, project = str(sdk or "").strip(), str(project or "").strip()
+    if font is None:
+        font_value = load_settings(work, book_id)["font"]
+    else:
+        raw = str(font).strip()
+        font_value = str(_resolve_font_value(config, raw).resolve()) if raw else ""
     path = build_dir(work) / SETTINGS_FILE
     config.assert_writable(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"sdk": sdk, "project": project}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps({"sdk": sdk, "project": project, "font": font_value}, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8")
     return load_settings(work, book_id)
 
 
@@ -96,6 +137,42 @@ def project_ready(project: Path | str) -> bool:
     return (Path(project) / "game").is_dir()
 
 
+def _resolve_export_font(config: Any, settings: dict[str, str]) -> Path:
+    """設定有字型就用它；否則用 ``vendor/fonts`` 的第一個候選；都沒有就給友善錯誤。"""
+    given = str(settings.get("font") or "").strip()
+    if given:
+        try:
+            path = _resolve_font_value(config, given)
+        except ExportStudioError as exc:
+            raise ExportStudioError(f"找不到設定的字型檔：{given}（請到輸出頁重新選字型）") from exc
+        return path
+    candidates = font_candidates(config.project_root)
+    if candidates:
+        return Path(candidates[0]["path"])
+    raise ExportStudioError("找不到可用的中文字型：請到輸出頁選字型，或把 OFL 繁中字型（.ttf/.otf）放進 vendor/fonts")
+
+
+def _font_warnings(work: Path, numbers: list[int], font_path: Path) -> list[str]:
+    """用 fontsubset 現成的字集收集＋cmap 比對，回報字型缺哪些書中用到的字。"""
+    try:
+        docs = []
+        for number in numbers:
+            for folder in ("scenes", "gold"):
+                path = Path(work) / folder / f"ch{number:03d}.json"
+                if path.is_file():
+                    docs.append(json.loads(path.read_text(encoding="utf-8")))
+                    break
+        cast_path = Path(work) / "cast.json"
+        cast_doc = json.loads(cast_path.read_text(encoding="utf-8")) if cast_path.is_file() else {}
+        missing = fontsubset.missing_chars(font_path, fontsubset.collect_chars(docs, cast_doc))
+    except Exception as exc:  # 缺字檢查只是提醒，讀不了字型不該讓匯出失敗
+        return [f"無法檢查字型缺字：{exc}"]
+    if not missing:
+        return []
+    shown = missing[:30] + ("…" if len(missing) > 30 else "")
+    return [f"字型 {Path(font_path).name} 缺少 {len(missing)} 個會用到的字：{shown}（這些字可能顯示成方塊）"]
+
+
 def run_export(config: Any, work: Path, book_id: str, numbers: list[int], *, placeholders: bool = False, clean: bool = False) -> dict[str, Any]:
     """匯出選定章節到 Ren'Py 專案；回傳摘要（檔案數、警告、前置檢查結果）。"""
     if not numbers:
@@ -104,11 +181,15 @@ def run_export(config: Any, work: Path, book_id: str, numbers: list[int], *, pla
     project = Path(settings["project"])
     if not project_ready(project):
         raise ExportStudioError(f"找不到 Ren'Py 專案：{project}（裡面要有 game 資料夾；請先用 Ren'Py Launcher 建立專案，或到「輸出」頁改專案路徑）")
-    result = export_renpy.export_book(config, book_id, sorted(set(numbers)), project, clean=clean, placeholders=placeholders)
-    errors = [i for i in result.preflight if i.get("level") == "error"]
-    return {"project": str(project), "files": len(result.files), "chapters": sorted(set(numbers)), "warnings": list(result.warnings),
-            "preflight_errors": len(errors), "preflight_warnings": len(result.preflight) - len(errors),
-            "issues": [f"{i.get('file')}:{i.get('line')} {i.get('message')}" for i in result.preflight[:20]],
+    font_path = _resolve_export_font(config, settings)
+    chapters = sorted(set(numbers))
+    result = export_renpy.export_book(config, book_id, chapters, project, font=font_path, clean=clean, placeholders=placeholders)
+    preflight = renpy_preflight.check_project(project, require_font=True)
+    warnings = list(result.warnings) + _font_warnings(work, chapters, font_path)
+    errors = [i for i in preflight if i.get("level") == "error"]
+    return {"project": str(project), "font": str(font_path), "files": len(result.files), "chapters": chapters, "warnings": warnings,
+            "preflight_errors": len(errors), "preflight_warnings": len(preflight) - len(errors),
+            "issues": [f"{i.get('file')}:{i.get('line')} {i.get('message')}" for i in preflight[:20]],
             "placeholders": ({k: len(v) for k, v in result.placeholders.items()} if result.placeholders else None)}
 
 
@@ -200,12 +281,14 @@ def run_package(config: Any, work: Path, book_id: str) -> dict[str, Any]:
 # ------------------------------------------------------------------ 總覽
 
 
-def overview(work: Path, book_id: str, chapter_rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """輸出頁要的資料：章節（可選哪些）、標題素材、設定、報告清單。"""
+def overview(work: Path, book_id: str, chapter_rows: list[dict[str, Any]], config: Any = None) -> dict[str, Any]:
+    """輸出頁要的資料：章節（可選哪些）、標題素材、設定、字型候選、報告清單。"""
     settings = load_settings(work, book_id)
     chapters = [{"chapter_no": r["chapter_no"], "chapter_id": r["chapter_id"], "title": r["title"],
                  "scenes_state": r["scenes_state"], "scene_count": r["scene_count"], "exportable": r["scene_count"] > 0}
                 for r in chapter_rows]
+    root = Path(config.project_root) if config is not None else _infer_project_root(work)
     return {"chapters": chapters, "title": title_state(work), "settings": settings,
+            "font_candidates": font_candidates(root),
             "project_ready": project_ready(settings["project"]), "reports": list_reports(work),
             "dist": {"dir": str(dist_dir(work)), "artifacts": package_renpy.list_artifacts(dist_dir(work))}}

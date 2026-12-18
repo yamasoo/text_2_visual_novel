@@ -111,15 +111,18 @@ def test_workflow_files_are_internally_consistent():
     mw = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mw)
     files = sorted((ROOT.parent / "workflows").glob("scene_*.json"))
-    assert len(files) == 4
+    assert files, "workflows/ 底下沒有任何 scene_*.json"
     for f in files:
         d = json.loads(f.read_text(encoding="utf-8"))
         assert mw.check(d, f.name), f.name
-    # 節點在 workflow 裡的名字和實際註冊的一致
+    # 節點在 workflow 裡的名字和實際註冊的一致（以實際存在的 workflow 檔為準，不在測試裡寫死數量）
+    from t2vn_scene import nodes
+    registered = set(nodes.NODE_CLASS_MAPPINGS)
     names = set()
     for f in files:
         names |= {n["type"] for n in json.loads(f.read_text(encoding="utf-8"))["nodes"] if n["type"].startswith("T2VN_")}
-    assert names == {"T2VN_SceneMaps", "T2VN_SceneBuild", "T2VN_SceneRender"}
+    assert names <= registered, names - registered
+    assert {"T2VN_SceneMaps", "T2VN_SceneBuild", "T2VN_SceneRender"} <= names
 
 
 def test_render_one_frame_if_a_browser_is_available(tmp_path):
@@ -386,9 +389,7 @@ def test_public_pack_and_workflows_have_only_public_dependencies(tmp_path):
     assert mod.make_pack(tmp_path) is True
     pack = tmp_path / "ComfyUI-wallpaper-engine"
     flows = sorted(p.name for p in (pack / "example_workflows").glob("*.json"))
-    base = ["public_sprite_scene_auto", "public_whole_image_auto", "public_whole_image_manual",
-            "public_single_scene_faces", "public_region_diff", "public_subject_cutout"]
-    assert flows == sorted(b + sfx + ".json" for b in base for sfx in ("", "_zh-TW", "_ja"))
+    assert flows == sorted(mod.build_all())                          # 每個 builder × 每種語言的實際產物
     core = {"UNETLoader", "CLIPLoader", "VAELoader", "LoraLoaderModelOnly", "ModelSamplingAuraFlow", "CLIPTextEncode", "EmptySD3LatentImage", "KSampler",
             "VAEDecode", "VAEEncode", "SetLatentNoiseMask", "GrowMask", "SaveImage", "PreviewImage", "PreviewAny", "LoadImage", "ImageScale",
             "MaskToImage", "MaskComposite", "MaskPreview", "Note", "InvertMask", "JoinImageWithAlpha"}
@@ -400,7 +401,7 @@ def test_public_pack_and_workflows_have_only_public_dependencies(tmp_path):
         unknown = {t for t in types_ if t not in core and t not in public and not t.startswith("Manga")}
         assert not unknown, unknown
         assert not d.get("definitions")                                   # 沒有子圖＝沒有藏私人節點
-        for bad in ("mayasoo", "I:\\\\", "E:\\\\", "sd-webui", "wildcard", "CombinedWildcardPrompt"):
+        for bad in ("mayasoo", "I:" + "\\" * 2, "E:" + "\\" * 2, "sd-webui", "wildcard", "CombinedWildcardPrompt"):
             assert bad not in raw, bad
     init = (pack / "__init__.py").read_text(encoding="utf-8")
     assert "T2VN_SceneBuildSimple" not in init and "T2VN_SceneBuildWhole" in init
@@ -438,8 +439,8 @@ def test_public_whole_manual_has_four_hand_masks_and_clothes_muted(tmp_path):
     spec.loader.exec_module(mod)
     man, auto = mod.make_whole_manual(), mod.make_whole_auto()
     loads = [n for n in man["nodes"] if n["type"] == "LoadImage"]
-    titles = {n["title"][:4]: n["mode"] for n in loads}
-    assert titles["【頭髮】"] == 0 and titles["【眼睛】"] == 0 and titles["【嘴】遮"] == 0 and titles["【衣服】"] == 2
+    masks = {n["title"][:4]: n["mode"] for n in loads if n["title"].startswith("【")}       # 只取四個手塗遮罩，不含完成圖
+    assert sorted(masks.items()) == sorted([("【頭髮】", 0), ("【眼睛】", 0), ("【嘴】遮", 0), ("【衣服】", 2)])
     assert not any(n["type"] == "MangaBodyParts" for n in man["nodes"])
     mm = next(n for n in man["nodes"] if n["type"] == "T2VN_MotionMask")
     by = {n["id"]: n for n in man["nodes"]}
@@ -526,6 +527,9 @@ def test_public_workflows_extra_outputs_muted_by_default():
     spec = importlib.util.spec_from_file_location("make_public4", root / "tools" / "make_public.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    from t2vn_scene import nodes
+    # widget 的順序＝節點 required 的宣告順序；用名稱查位置，不在測試裡寫死索引
+    cfg_export = list(nodes.T2VNSceneConfig.INPUT_TYPES()["required"]).index("export_wallpaper_engine")
     for d in mod.build_all().values():
         rend = [n for n in d["nodes"] if n["type"] == "T2VN_SceneRender"]
         we = [n for n in d["nodes"] if n["type"] == "T2VN_SceneExportWE"]
@@ -533,7 +537,7 @@ def test_public_workflows_extra_outputs_muted_by_default():
             continue                                                                  # 差分圖／主體切出的 workflow 沒有場景組裝與輸出
         assert sorted(n["widgets_values"][0] for n in rend) == ["gif", "mp4", "still"] and len(we) == 1
         assert all(n["mode"] == 2 for n in rend + we)
-        assert all(n["widgets_values"][-1] is False for n in d["nodes"] if n["type"] == "T2VN_SceneConfig")     # 設定節點不自動匯出 WE
+        assert all(n["widgets_values"][cfg_export] is False for n in d["nodes"] if n["type"] == "T2VN_SceneConfig")     # 設定節點不自動匯出 WE
         assert any(n["type"] == "PreviewAny" and n["mode"] == 0 for n in d["nodes"])                          # HTML 路徑預覽啟用
         assert all(n["mode"] == 0 for n in d["nodes"] if n["type"] in ("T2VN_SceneBuild", "T2VN_SceneBuildWhole"))
     sp = mod.make_sprite_scene()
@@ -550,7 +554,8 @@ def test_public_workflows_are_translated_en_zh_ja():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     flows = mod.build_all()
-    assert len(flows) == 18
+    assert sorted(flows) == sorted(base + sfx + ".json" for base, _ in mod.BUILDERS
+                                    for sfx in (mod.SUFFIX[lang] for lang in mod.LANGS))
     cjk, kana = re.compile("[\u4e00-\u9fff]"), re.compile("[\u3041-\u3096\u30a1-\u30fa]")      # 平假名／片假名（不含「・」「ー」）
 
     def texts(d):

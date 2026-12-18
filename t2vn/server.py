@@ -14,6 +14,7 @@ import threading
 import zipfile
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -50,6 +51,28 @@ JOB_RECORDS_KEEP = 50
 STYLE_REL = Path(bible.STYLE_FILE)
 STYLES_MAX_BYTES = 20 * 1024 * 1024  # 畫風表是幾十列的 xlsx；20 MB 已經很寬鬆，再大就是送錯檔
 RENDER_MAX_CANDIDATES = 12  # 補圖時每格最多幾張候選（第四段）；一章 45 格，再高就是手滑
+
+
+def _checked_comfy_url(config: Any, url: Any) -> str:
+    """ComfyUI 位址只接受 loopback，或與目前設定的位址相同（避免伺服器被當成任意位址的代理）。"""
+    url = str(url or "").strip().rstrip("/")
+    if not url:
+        return url
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError(f"ComfyUI 位址必須是 http:// 或 https://：{url}")
+    if (parts.hostname or "").lower() in ("127.0.0.1", "localhost", "::1"):
+        return url
+    configured = urlsplit(str(getattr(config, "comfyui_base_url", "") or "").strip())
+    if configured.netloc and parts.netloc.lower() == configured.netloc.lower():
+        return url
+    raise ValueError("ComfyUI 位址只接受本機位址（127.0.0.1／localhost），或與設定頁已儲存的位址相同")
+
+
+def _path_key(value: Any) -> str:
+    """路徑比對用：絕對路徑＋Windows 不分大小寫。"""
+    text = str(value or "").strip()
+    return os.path.normcase(os.path.abspath(text)) if text else ""
 
 
 def tts_executor(doc: dict[str, Any] | None) -> str:
@@ -192,7 +215,7 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
             body = await request.json()
         except ValueError:
             body = {}
-        url = str((body or {}).get("base_url") or ctx.config.comfyui_base_url).strip()
+        url = _checked_comfy_url(ctx.config, (body or {}).get("base_url") or ctx.config.comfyui_base_url)
         from vendor.novel_studio import comfy as vendor_comfy
 
         try:
@@ -204,10 +227,17 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
         return {"ok": True, "base_url": url, "device": str((first or {}).get("name") or ""),
                 "message": "ComfyUI 連得上"}
 
-    @app.get("/api/settings/comfyui/models")
-    def comfyui_models(base_url: str = ""):
-        """ComfyUI 的模型清單（QQ-4）：給設定頁「抓模型清單」與 profile 的下拉用。"""
-        url = (base_url or ctx.config.comfyui_base_url).strip()
+    @app.post("/api/settings/comfyui/models")
+    async def comfyui_models(request: Request):
+        """ComfyUI 的模型清單（QQ-4）：給設定頁「抓模型清單」與 profile 的下拉用。
+
+        POST 才會經過本機權杖檢查；位址也只接受本機或已儲存的位址（防 SSRF）。
+        """
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        url = _checked_comfy_url(ctx.config, (body or {}).get("base_url") or ctx.config.comfyui_base_url)
         return art_gen.VendorBackend(url).models()
 
     @app.get("/api/tags/suggest")
@@ -587,6 +617,9 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
                 return extract_book(work, numbers, llm, book_id, lang, force, j.say, lambda: j.stop_requested,
                                     hooks=hooks, on_chapter=lambda n, state, note: jobs.item(j, n, state, note))
             outlines, notes, roles = studio.annotation_context(book_id)
+            relations, why = studio.relations(book_id)
+            if why:
+                j.say(f"角色關係表讀不了，這次不帶：{why}")
             done, failed = [], []
             for number in numbers:
                 if j.stop_requested:
@@ -594,7 +627,7 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
                     break
                 jobs.item(j, number, "running")
                 result = annotate_chapter_to_disk(config_now, work, number, llm, book_id, lang, outlines, notes, roles,
-                                                  force=force, log=j.say, hooks=hooks, chunk_chars=chunk_chars)
+                                                  force=force, log=j.say, hooks=hooks, chunk_chars=chunk_chars, relations=relations)
                 note = f"{len(result.scene_doc['scenes'])} scenes" if result.scene_doc else result.note
                 jobs.item(j, number, {"ok": "done", "skip": "skipped", "missing": "error", "error": "error", "stopped": "stopped"}.get(result.status, "error"), note)
                 (done if result.status == "ok" else failed if result.status in ("error", "missing") else []).append(number)
@@ -1133,11 +1166,19 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
         model_path = str(body.get("model_path") or "")
         if model_path.lower().endswith(".basalt"):
             eng = "basalt"
+        disc = runtime_probe.discover_local_runtime(ctx.config.project_root)
+        allowed_bins = {_path_key(v) for v in (disc.get("bins") or {}).values()}
+        allowed_bins |= {_path_key(rt_cfg.get("llama_bin")), _path_key(rt_cfg.get("basalt_bin"))}
+        allowed_bats = {_path_key(item.get("path")) for item in (disc.get("launchers") or [])}
+        bat_path = str(body.get("bat_path") or "").strip()
+        if bat_path and _path_key(bat_path) not in allowed_bats:
+            raise ValueError("只能啟動自動偵測到的 .bat 啟動器")
         bin_path = str(body.get("bin_path") or "").strip()
-        if not bin_path and not body.get("bat_path"):
+        if bin_path and _path_key(bin_path) not in allowed_bins:
+            raise ValueError("只能啟動設定檔（local_runtime.llama_bin／basalt_bin）或自動偵測到的執行檔；改過路徑請先按「儲存設定」")
+        if not bin_path and not bat_path:
             bin_path = str(rt_cfg.get("basalt_bin" if eng == "basalt" else "llama_bin") or "").strip()
             if not bin_path:
-                disc = runtime_probe.discover_local_runtime(ctx.config.project_root)
                 bin_path = str((disc.get("bins") or {}).get(eng) or "")
         extra_args = str(body.get("extra_args") or "").strip()
         if not extra_args and model_path:
@@ -1148,7 +1189,7 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
             engine=eng,
             bin_path=bin_path,
             model_path=model_path,
-            bat_path=str(body.get("bat_path") or ""),
+            bat_path=bat_path,
             port=port,
             extra_args=extra_args,
         )
@@ -1888,12 +1929,13 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
     # ---- 輸出：標題素材、匯出、自動驗收
     @app.get("/api/books/{book_id}/export")
     def export_overview(book_id: str):
-        return export_studio.overview(art_work(book_id), book_id, ctx.studio.chapters(book_id))
+        return export_studio.overview(art_work(book_id), book_id, ctx.studio.chapters(book_id), config=ctx.config)
 
     @app.put("/api/books/{book_id}/export/settings")
     async def export_save_settings(book_id: str, request: Request):
         body = await request.json()
-        return export_studio.save_settings(ctx.config, art_work(book_id), book_id, str(body.get("sdk", "")), str(body.get("project", "")))
+        return export_studio.save_settings(ctx.config, art_work(book_id), book_id, str(body.get("sdk", "")),
+                                           str(body.get("project", "")), font=body.get("font"))
 
     @app.put("/api/books/{book_id}/export/title")
     async def export_save_title(book_id: str, request: Request):

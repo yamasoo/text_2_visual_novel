@@ -51,6 +51,10 @@
     return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round((Number(bytes) || 0) / 1024))} KB`;
   }
 
+  function baseName(path) {
+    return String(path || "").split(/[\\/]/).pop();
+  }
+
   function caseBadge(value) {
     if (value === true) return badge("通過", "ok");
     if (value === false) return badge("失敗", "bad");
@@ -285,14 +289,34 @@
     /* ---------------------------------------------------------------- Ren'Py 設定 */
     function paintSettings() {
       const settings = data.settings || {};
+      const candidates = Array.isArray(data.font_candidates) ? data.font_candidates : [];
       const sdkInput = h("input", { value: settings.sdk || "", placeholder: "例如 C:\\renpy-8.5.3-sdk", style: "width:100%" });
       const projectInput = h("input", { value: settings.project || "", placeholder: "Ren'Py 專案資料夾（裡面要有 game）", style: "width:100%" });
+      const fontInput = h("input", {
+        value: settings.font || "",
+        list: "export-font-candidates",
+        placeholder: candidates.length ? "留空＝自動使用清單裡的第一個字型" : "中文字型檔路徑（.ttf／.otf）",
+        style: "width:100%",
+      });
+      const fontList = h(
+        "datalist",
+        { id: "export-font-candidates" },
+        ...candidates.map((item) => h("option", { value: item.path }, item.name))
+      );
+      const effectiveFont = settings.font
+        ? `目前生效：${baseName(settings.font)}`
+        : candidates.length
+          ? `目前生效：未指定（匯出時自動使用 ${candidates[0].name}）`
+          : "目前生效：未指定，而且找不到字型檔";
+      const candidateText = candidates.length
+        ? `可選字型：${candidates.map((item) => item.name).join("、")}`
+        : "沒有字型檔：請把 OFL 繁中字型（.ttf／.otf）放進 vendor/fonts，或直接在上面填字型檔路徑";
       const saveButton = h("button", { class: "sm" }, "儲存設定");
       saveButton.addEventListener("click", async () => {
         try {
           await api(`${base}/export/settings`, {
             method: "PUT",
-            body: { sdk: sdkInput.value.trim(), project: projectInput.value.trim() },
+            body: { sdk: sdkInput.value.trim(), project: projectInput.value.trim(), font: fontInput.value.trim() },
           });
           toast("已存 Ren'Py 設定");
           await reload();
@@ -314,6 +338,11 @@
           sdkInput,
           h("div", { class: "small", style: "margin-top:6px" }, "Ren'Py 專案資料夾"),
           projectInput,
+          h("div", { class: "small", style: "margin-top:6px" }, "中文字型檔（.ttf／.otf）"),
+          fontInput,
+          fontList,
+          h("div", { class: "small", style: "margin-top:4px" }, effectiveFont),
+          h("div", { class: "small muted" }, candidateText),
           h("div", { class: "row", style: "margin-top:8px" }, saveButton)
         )
       );
@@ -344,6 +373,7 @@
           { class: "small", style: "margin-top:6px" },
           `專案：${summary.project || "（未提供）"}｜匯出檔案 ${summary.files ?? 0} 個｜章節 ${(summary.chapters || []).length} 章`
         ),
+        summary.font ? h("div", { class: "small" }, `使用字型：${baseName(summary.font)}`) : "",
         h(
           "div",
           { class: "small" },

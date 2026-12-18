@@ -157,7 +157,8 @@ def face_crop(image, eye_mask, mouth_mask=None, target="眼睛", pad=0.5, out_si
     H, W = img.shape[:2]
     em = cv2.resize(_m(eye_mask), (W, H)) if eye_mask is not None else None
     mm = cv2.resize(_m(mouth_mask), (W, H)) if mouth_mask is not None else None
-    sel = {"眼睛": [em], "嘴": [mm], "眼睛＋嘴": [em, mm]}[target]
+    choices = ("眼睛", "嘴", "眼睛＋嘴")                 # 對應 T2VNFaceCrop 的 target COMBO 選項順序
+    sel = ([em], [mm], [em, mm])[choices.index(target)]
     sel = [x for x in sel if x is not None and (x > 0.5).any()]
     if not sel:
         shapes = {k: tuple(x.shape) for k, x in (("眼睛遮罩", _m(eye_mask) if eye_mask is not None else None), ("嘴遮罩", _m(mouth_mask) if mouth_mask is not None else None)) if x is not None}

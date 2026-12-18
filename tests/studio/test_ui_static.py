@@ -245,3 +245,30 @@ def test_comic_layouts_tab_sits_between_project_and_chapter():
     for literal in ("現有版型", "自訂版型（JSON）", "匯入 JSON 檔…", "檢查並預覽", "存進這個專案", "複製成新版型",
                     "蓋掉同名的內建模板", "/check`", "/save`", "/delete`", "FileReader", "custom_templates"):
         assert literal in text, literal
+
+def test_editor_check_refreshes_issue_marks_without_rebuilding_scenes():
+    # 校對編輯器：檢查完成只改既有 DOM 的 issue 標記，不重建 scenes；整章重建只走 drawScenes（會還原焦點）。
+    text = (UI / "app.js").read_text(encoding="utf-8")
+    draw_issues = text[text.index("function drawIssues()"):text.index("function issuesFor(")]
+    assert "refreshIssueMarks();" in draw_issues
+    assert "if (onlyFlagged) { drawScenes(); return; }" in draw_issues
+    marks = text[text.index("function refreshIssueMarks()"):text.index("function drawIssues()")]
+    assert 'classList.toggle("has-error"' in marks and "notes.replaceChildren(" in marks
+    assert "sceneList.replaceChildren(...doc.scenes.map(sceneCard))" in text
+    # 改型別／說話者只重畫一列，其餘行內操作只重畫一場；重建前記住焦點與選取範圍、重建後還原。
+    assert "function drawRow(s, l, focus)" in text and "function drawScene(s, focus)" in text
+    assert "function captureFocus()" in text and "function restoreFocus(rec)" in text
+    assert "setSelectionRange(rec.start, rec.end)" in text
+
+
+def test_style_muted_contrast_and_type_scale():
+    # .muted 改用 --fg-muted（淺色 5.12:1～5.63:1、深色 6.58:1～7.72:1，皆 >= 4.5:1）；
+    # .small 13px、行號／字數 12px（原本 12px／11px）。
+    css = (UI / "style.css").read_text(encoding="utf-8")
+    assert re.search(r"\.muted \{ color: var\(--fg-muted\); \}", css)
+    assert re.search(r"\.small \{ font-size: 13px; \}", css)
+    assert re.search(r"\.line \.idx \{[^}]*font: 12px", css)
+    assert re.search(r"\.line \.count \{[^}]*font: 12px", css)
+    tokens = (UI.parent / "vendor" / "fekit" / "css" / "tokens.css").read_text(encoding="utf-8")
+    assert "--fg-muted: #6e655a" in tokens and "--fg-muted: #b0a696" in tokens
+

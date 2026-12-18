@@ -43,10 +43,20 @@ def test_api_routes_used(js):
 
 
 def test_payload_keys(js):
-    for key in ("sdk", "project", "tags", "description", "chapters", "placeholders", "clean", "report", "summary", "cases", "preflight_errors"):
+    for key in ("sdk", "project", "font", "font_candidates", "settings.font", "tags", "description", "chapters", "placeholders", "clean", "report", "summary", "cases", "preflight_errors"):
         assert key in js, key
     # AiPanel.poll → Panel.attach。
     assert "Panel.attach" in js
+
+
+def test_font_settings_ui(js):
+    # 字型欄位與 sdk/project 一起 PUT；有 datalist 候選、顯示目前生效字型。
+    assert "中文字型檔（.ttf／.otf）" in js
+    assert 'datalist' in js and "export-font-candidates" in js
+    assert "fontInput.value.trim()" in js and "item.path" in js and "item.name" in js
+    assert "目前生效" in js and "可選字型" in js
+    assert "使用字型" in js
+    assert "font_candidates" in js and "settings.font" in js
 
 
 def test_ui_labels(js):

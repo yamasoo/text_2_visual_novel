@@ -30,8 +30,8 @@ h2 { font: 600 16px var(--serif); margin: 22px 0 10px; }
 .card { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .grow { flex: 1; }
-.muted { color: var(--ink-3); }
-.small { font-size: 12px; }
+.muted { color: var(--fg-muted); }
+.small { font-size: 13px; }
 button, .btn { font: inherit; border: 1px solid var(--line-2); background: var(--paper); color: var(--ink); border-radius: 6px;
   padding: 4px 12px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
@@ -81,9 +81,9 @@ tr:hover td { background: color-mix(in srgb, var(--accent-soft) 35%, transparent
 .line.flag { background: var(--warn-soft); }
 .line.has-error { background: var(--bad-soft); }
 .type-narration .textcell { grid-column: 3 / 6; }
-.line .idx { color: var(--ink-3); font: 11px var(--mono); padding-top: 6px; }
+.line .idx { color: var(--ink-3); font: 12px var(--mono); padding-top: 6px; }
 .line .acts { display: flex; gap: 2px; flex-wrap: wrap; }
-.line .count { font: 11px var(--mono); color: var(--ink-3); }
+.line .count { font: 12px var(--mono); color: var(--ink-3); }
 .line .count.over { color: var(--bad); font-weight: 700; }
 .line .notes { grid-column: 2 / -1; font-size: 12px; }
 .note { display: inline-block; margin-right: 8px; }

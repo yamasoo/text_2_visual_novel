@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable
 from .errors import JobStopped, SourceError, T2vnError
 from .llm import LlmError, LlmFn, RunHooks, call_llm
 from .schema_check import check_scene_links, validate_data
+from .source_reader import Relation
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SYSTEM_PROMPT_FILE = REPO_ROOT / "prompts" / "annotate_system.md"
@@ -259,7 +260,39 @@ class ChapterContext:
     known_locations: list[str] = field(default_factory=list)
     known_bgm: list[str] = field(default_factory=list)
     previous_scene: dict[str, str] | None = None  # {"location_id", "time_of_day"}
+    relations: list[Relation] = field(default_factory=list)  # 書庫的角色關係（全書；組提示詞時只挑本章有效、兩人都出現的）
     part: dict[str, int] | None = None  # 分塊標註時：{"index", "total", "first", "last", "all"}
+
+
+MAX_RELATIONS = 20
+
+
+def relation_lines(ctx: ChapterContext) -> list[str]:
+    """本章（或本塊）用得到的角色關係：這一章有效，而且兩個人都在正文出現。"""
+    number = int(ctx.chapter.get("chapter_no") or ctx.chapter["chapter_id"].removeprefix("ch"))
+    text = "\n".join(p["text"] for p in ctx.chapter["paragraphs"])
+    ids: dict[str, str] = {}      # 名稱或別名 -> char_id
+    present: set[str] = set()
+    for char_id, char in ctx.cast_doc["characters"].items():
+        names = [n for n in [*char["names"].values(), *char.get("aliases", [])] if n]
+        for name in names:
+            ids.setdefault(name, char_id)
+        short = [part for name in names for part in re.split(r"[・·\s]", name) if len(part) >= 2]
+        if any(name in text for name in names + short):
+            present.add(char_id)
+    out = []
+    for rel in ctx.relations:
+        who, toward = ids.get(rel.who), ids.get(rel.toward)
+        if who not in present or toward not in present:
+            continue
+        if (rel.start_chapter or 0) > number or (rel.end_chapter is not None and rel.end_chapter < number):
+            continue
+        state = "，".join(x for x in (rel.relationship, rel.attitude) if x)
+        if not state:
+            continue
+        note = "（本章才改變，之前是這樣）" if rel.end_chapter == number else "（從本章開始）" if rel.start_chapter == number else ""
+        out.append(f"- {who} → {toward}：{state}{note}")
+    return out[:MAX_RELATIONS]
 
 
 def build_messages(ctx: ChapterContext, system_prompt_file: str | Path = SYSTEM_PROMPT_FILE) -> list[dict[str, str]]:
@@ -283,6 +316,9 @@ def build_messages(ctx: ChapterContext, system_prompt_file: str | Path = SYSTEM_
         f"# 本章\nchapter_id: {chapter['chapter_id']}\n章名：{chapter['title']}\n{count}",
         "# 角色表（說話者只能用這些 id，或 player＝主角內心獨白）\n" + "\n".join(lang_names),
     ]
+    relations = relation_lines(ctx)
+    if relations:
+        parts.append("# 角色關係（誰 → 對誰：關係，態度；只用來判斷表情與說話者，不要寫進輸出）\n" + "\n".join(relations))
     if ctx.outline_sections:
         outline = "\n\n".join(f"## {label}\n{ctx.outline_sections[key]}"
                                 for key, label in OUTLINE_FOR_PROMPT.items() if ctx.outline_sections.get(key))
@@ -764,7 +800,7 @@ def annotate_chapter_to_disk(config: Any, work: Path, number: int, llm: LlmFn | 
                              outlines: dict[int, dict[str, str]], notes: dict[str, str], card_roles: dict[str, str],
                              max_repairs: int = 2, force: bool = False, dry_run: bool = False,
                              log: Callable[[str], None] | None = None, hooks: RunHooks | None = None,
-                             chunk_chars: int = 0) -> DiskResult:
+                             chunk_chars: int = 0, relations: list[Relation] | None = None) -> DiskResult:
     """標註一章並寫檔（scenes/chNNN.json、校對表、_raw）。CLI 與 UI 共用。cast.json 有新角色時一併更新。
 
     ``chunk_chars`` > 0 且章節比這長，就分塊標註：每塊成功存檢查點（``scenes/_chunks/chNNN/``），失敗後重跑從沒做完的塊繼續；
@@ -796,7 +832,7 @@ def annotate_chapter_to_disk(config: Any, work: Path, number: int, llm: LlmFn | 
     existing = sorted(scenes_dir.glob("ch*.json")) + sorted((work / "gold").glob("ch*.json"))
     locations, bgm = known_ids(existing)
     previous = last_scene_of(scenes_dir / f"ch{number - 1:03d}.json") or last_scene_of(work / "gold" / f"ch{number - 1:03d}.json")
-    ctx = ChapterContext(chapter, cast_doc, outlines.get(number, {}), notes, locations, bgm, previous)
+    ctx = ChapterContext(chapter, cast_doc, outlines.get(number, {}), notes, locations, bgm, previous, relations or [])
 
     if dry_run:
         prompt_path = config.assert_writable(scenes_dir / "_prompt" / f"{chapter_id}.md")
@@ -899,7 +935,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     from .config import load_config
     from .llm import ReplayLLM, make_executor
-    from .source_reader import read_all_outlines, read_characters
+    from .source_reader import read_all_outlines, read_characters, read_relations
 
     parser = argparse.ArgumentParser(description="Annotate normalized chapters into scene graphs with an LLM.")
     parser.add_argument("--book", required=True, help="book_id in config.yaml")
@@ -935,6 +971,11 @@ def main(argv: list[str] | None = None) -> int:
                 card_roles[card.name] = card.role
         except SourceError as exc:
             print(f"warning: character cards unavailable: {exc}")
+        relations: list[Relation] = []
+        try:
+            relations = read_relations(config.book_dir(book.book_id))
+        except SourceError as exc:
+            print(f"warning: character relations unavailable: {exc}")
 
         for number_, sections in load_work_outlines(work).items():
             outlines.setdefault(number_, sections)
@@ -955,7 +996,7 @@ def main(argv: list[str] | None = None) -> int:
     for number in chapters:
         result = annotate_chapter_to_disk(config, work, number, llm, book.book_id, book.lang, outlines, notes, card_roles,
                                           max_repairs=args.max_repairs, force=args.force, dry_run=args.dry_run,
-                                          chunk_chars=chunk_chars)
+                                          chunk_chars=chunk_chars, relations=relations)
         for stream, text in result.messages:
             print(text, file=sys.stderr if stream == "err" else sys.stdout)
         failures += result.status in ("error", "missing")

@@ -8,7 +8,8 @@
     "world_dir": "設定/世界觀",
     "visual_card_dir": "bible/visual-cards",
     "glossary_file": "設定/名詞表.md",
-    "chapter_summary_dir": "追蹤/章節摘要"
+    "chapter_summary_dir": "追蹤/章節摘要",
+    "relations_file": "追蹤/關係.md"
   },
   "v3_source_paths": {
     "chapter_text_dir": "manuscript",
@@ -17,7 +18,8 @@
     "world_dir": "bible/world",
     "visual_card_dir": "bible/visual-cards",
     "glossary_file": "bible/glossary.md",
-    "chapter_summary_dir": "tracking/summaries"
+    "chapter_summary_dir": "tracking/summaries",
+    "relations_file": "tracking/relations.md"
   },
   "chapter_outline": {
     "類型": "doc_type",
@@ -146,6 +148,31 @@
     "類別": "category",
     "說明": "description",
     "注意": "note"
+  },
+  "relation_columns": {
+    "編號": "id",
+    "ID": "id",
+    "番号": "id",
+    "誰": "who",
+    "Who": "who",
+    "誰が": "who",
+    "對誰": "toward",
+    "Toward": "toward",
+    "誰に": "toward",
+    "關係": "relationship",
+    "Relationship": "relationship",
+    "関係": "relationship",
+    "態度": "attitude",
+    "Attitude": "attitude",
+    "起始章": "start_chapter",
+    "From chapter": "start_chapter",
+    "開始章": "start_chapter",
+    "結束章": "end_chapter",
+    "Until chapter": "end_chapter",
+    "終了章": "end_chapter",
+    "變化原因": "reason",
+    "Why it changed": "reason",
+    "変化の理由": "reason"
   },
   "glossary_category_values": {
     "物品": "item",

@@ -257,6 +257,20 @@ def test_font_copy_and_validation(tmp_path):
         export_book(config, "bk", [1], renpy, font=tmp_path / "x.woff2")
 
 
+def test_otf_font_keeps_extension_and_missing_font_rejected(tmp_path):
+    config, work, renpy = make_env(tmp_path)
+    with pytest.raises(ExportError, match="existing .ttf or .otf"):
+        export_book(config, "bk", [1], renpy, font=tmp_path / "missing.otf")
+    assert not (renpy / "game" / "vn_theme.rpy").exists()  # 驗證失敗時還沒寫任何檔
+    font = tmp_path / "SomeFont.otf"
+    font.write_bytes(b"otf")
+    result = export_book(config, "bk", [1], renpy, font=font, placeholders=True)
+    assert (renpy / "game/fonts/vn_font.otf").read_bytes() == b"otf"
+    assert result.manifest["font"] == {"file": "fonts/vn_font.otf", "present": True}
+    assert 'font "fonts/vn_font.otf"' in (renpy / "game" / "vn_theme.rpy").read_text(encoding="utf-8")
+    assert any(i["code"] == "E_FONT" for i in check_project(renpy, require_font=True)) is False
+
+
 def test_clean_and_stale_chapter_warning(tmp_path):
     config, work, renpy = make_env(tmp_path)
     (renpy / "game" / "vn_ch007.rpy").write_text("label ch007:\n    return\n", encoding="utf-8")
