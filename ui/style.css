@@ -222,3 +222,24 @@ button.danger  { background: transparent; color: #d63031; border-color: #d63031;
 button.danger:hover { background: #d63031; color: #fff; }
 button.adult   { background: #d63384; color: #fff; border-color: #d63384; }
 button.adult:hover { background: #b8286f; border-color: #b8286f; }
+
+/* 左側導覽列底部連結與更新徽章（對齊 Novel Studio） */
+.nav-foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .65rem;
+  align-items: center;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.nav-foot-links a {
+  color: var(--fg-muted);
+  text-decoration: none;
+  padding: 2px 3px;
+  border-radius: 4px;
+}
+.nav-foot-links a:hover {
+  color: var(--accent);
+  background: var(--bg-sunken);
+  text-decoration: none;
+}

@@ -38,3 +38,8 @@ comfyui:
 # features:
 #   legacy_comic: false                     # 舊版漫畫（T2VN 內嵌的 t2c）。漫畫已移到 Manga Studio，預設關閉；
 #                                           # 設 true 才顯示漫畫分頁、匯入時可建漫畫專案、同步視覺卡時一併更新漫畫角色卡
+
+# updates:
+#   auto_check: true                        # 啟動工作台時自動檢查 GitHub 新版本（預設 true）
+#   channel: stable                         # stable（GitHub Releases）| dev（dev 分支最新 commit）
+#   repo: ""                                # 選填：指定 owner/repo；留空則自動由 git origin 或公開版預設決定

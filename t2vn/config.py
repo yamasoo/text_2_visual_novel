@@ -78,6 +78,8 @@ class Config:
     local_runtime: dict[str, Any] = field(default_factory=dict)
     # 視覺實驗室共用基礎畫風預設：{preset, custom_tags}
     lab_style: dict[str, str] = field(default_factory=dict)
+    # 版本檢查與自動更新：{auto_check: bool, channel: "stable"|"dev", repo: str}
+    updates: dict[str, Any] = field(default_factory=lambda: {"auto_check": True, "channel": "stable", "repo": ""})
 
     # ------------------------------------------------------------ 查詢
 
@@ -399,6 +401,18 @@ def parse_config(raw: Any, base_dir: str | Path | None = None) -> Config:
         raise ConfigError("lab_style must be a mapping")
     lab_style = {k: str(raw_ls.get(k) or "").strip() for k in ("preset", "custom_tags") if str(raw_ls.get(k) or "").strip()}
 
+    raw_upd = raw.get("updates") or {}
+    if not isinstance(raw_upd, dict):
+        raise ConfigError("updates must be a mapping")
+    upd_auto = raw_upd.get("auto_check", True)
+    if not isinstance(upd_auto, bool):
+        raise ConfigError("updates.auto_check must be true or false")
+    upd_ch = str(raw_upd.get("channel") or "stable").strip().lower()
+    if upd_ch not in ("stable", "dev"):
+        raise ConfigError("updates.channel must be 'stable' or 'dev'")
+    upd_repo = str(raw_upd.get("repo") or "").strip()
+    updates = {"auto_check": upd_auto, "channel": upd_ch, "repo": upd_repo}
+
     config = Config(
         project_root=project_root,
         book_library=book_library,
@@ -425,6 +439,7 @@ def parse_config(raw: Any, base_dir: str | Path | None = None) -> Config:
         stage_llm=stage_llm,
         local_runtime=local_runtime,
         lab_style=lab_style,
+        updates=updates,
     )
     _check_overlap(config)
     return config

@@ -237,6 +237,14 @@
   const chip = h("a", { class: "chip", href: "#/settings", "data-llm-chip": "", title: "AI 設定" }, "AI");
   const topSlot = h("div", { class: "row", style: "gap:6px;align-items:center" }, rtPill, comfyPill, freeVramBtn, themeBtn, suiteLink, nsLink, msLink, chip);
 
+  const T2VN_REPO = "yamasoo/text_2_visual_novel";
+  const repoUrl = `https://github.com/${T2VN_REPO}`;
+  const navFoot = h("div", { class: "nav-foot-links" },
+    h("a", { href: `${repoUrl}#readme`, target: "_blank", rel: "noopener", title: "使用說明（README）" }, "? ", h("span", {}, "說明")),
+    h("a", { href: repoUrl, target: "_blank", rel: "noopener", title: "GitHub 專案" }, "GitHub"),
+    h("a", { href: `${repoUrl}/issues/new`, target: "_blank", rel: "noopener", title: "回報問題" }, "回報問題"),
+    window.T2VNUpdate ? T2VNUpdate.badgeButton() : null);
+
   settingsReady.then((st) => {
     const suite = (st && st.suite) || {};
     if (suite.suite_url) {
@@ -251,6 +259,10 @@
       msLink.href = suite.ms_url + "/";
       msLink.hidden = false;
     }
+    const upd = (st && st.updates) || {};
+    if (window.T2VNUpdate && upd.auto_check !== false) {
+      T2VNUpdate.check(false, { silent: true, channel: upd.channel || "stable" });
+    }
   }).catch(() => {});
 
   FE.shell.mount({
@@ -258,7 +270,7 @@
     nav: navItems,
     panel: mountPanel,
     panel_label: "AI",
-    slots: { top: topSlot },
+    slots: { top: topSlot, nav_foot: navFoot },
     sizes: { nav: { width: 190 }, panel: { max: 720, width: 380 } },
   });
 

@@ -28,6 +28,11 @@ FE.PAGES.settings = async (ctx) => {
     lab_style: {
       preset: (st.lab_style || {}).preset || "",
       custom_tags: (st.lab_style || {}).custom_tags || "",
+    },
+    updates: {
+      auto_check: (st.updates || {}).auto_check !== false,
+      channel: (st.updates || {}).channel || "stable",
+      repo: (st.updates || {}).repo || "",
     }, };
   const edit = (id, key, value) => { (form.providers[id] ||= {})[key] = value; };
   const field = (label, control, hint) => h("div", { style: "margin:8px 0" }, h("div", { class: "small muted" }, label), control, hint ? h("div", { class: "small muted" }, hint) : "");
@@ -325,7 +330,7 @@ FE.PAGES.settings = async (ctx) => {
 
   const save = async () => {
     try {
-      const body = { executors: { default: form.default, providers: form.providers, remove: form.remove }, paths: form.paths, comfyui: form.comfyui, tagcomplete: form.tagcomplete, server: form.server, features: form.features, stage_llm: form.stage_llm, local_runtime: form.local_runtime, lab_style: form.lab_style };
+      const body = { executors: { default: form.default, providers: form.providers, remove: form.remove }, paths: form.paths, comfyui: form.comfyui, tagcomplete: form.tagcomplete, server: form.server, features: form.features, stage_llm: form.stage_llm, local_runtime: form.local_runtime, lab_style: form.lab_style, updates: form.updates };
       const r = await FE.api("/api/settings", { method: "PUT", body });
       window.T2VN_FEATURES = { ...(window.T2VN_FEATURES || {}), ...form.features };
       if (window.clearTagCompleteCache) window.clearTagCompleteCache();
@@ -667,7 +672,40 @@ FE.PAGES.settings = async (ctx) => {
       h("div", { class: "small muted" }, "按「儲存設定」後重新整理頁面，左導覽才會換。舊專案怎麼搬到 Manga Studio，見任一本書的「漫畫」頁。")),
     foldCard("伺服器埠號", { tone: "sys", open: false },
       field("工作台埠號", h("input", { type: "number", min: 1024, max: 65535, value: form.server.port, style: "width:100px", oninput: (e) => { form.server.port = Number(e.target.value); } }),
-        `預設 7866；目前執行在 ${st.server.running_port ?? "?"}。改了要關掉工作台再啟動。`)));
+        `預設 7866；目前執行在 ${st.server.running_port ?? "?"}。改了要關掉工作台再啟動。`)),
+    (() => {
+      const verInfo = h("div", { class: "small muted" }, "讀取目前版本中…");
+      FE.api("/api/health").then((hv) => {
+        const parts = [`v${hv.version || "?"}`];
+        if (hv.branch) parts.push(`分支 ${hv.branch}`);
+        if (hv.commit) parts.push(`@${hv.commit}`);
+        verInfo.textContent = "目前版本：" + parts.join(" · ");
+      }).catch(() => { verInfo.textContent = "無法取得目前版本資訊"; });
+      const chSel = select(
+        [["stable", "穩定版（GitHub Releases）"], ["dev", "測試版（dev 分支最新 commit）"]],
+        form.updates.channel,
+        (v) => { form.updates.channel = v; }
+      );
+      return foldCard("版本與更新", { tone: "sys", open: true, hint: "對齊 Novel Studio 雙通道檢查與一鍵更新" },
+        verInfo,
+        h("label", { class: "row small", style: "align-items:center;gap:6px;margin-top:6px" },
+          h("input", {
+            type: "checkbox",
+            checked: form.updates.auto_check,
+            onchange: (e) => { form.updates.auto_check = e.target.checked; },
+          }),
+          "啟動工作台時自動檢查新版本（updates.auto_check）"),
+        field("更新通道（updates.channel）", chSel, "非 Git 環境（Zipball 下載）將自動固定追蹤穩定版。"),
+        h("div", { class: "row", style: "margin-top:8px;gap:8px" },
+          h("button", {
+            class: "sm primary",
+            onclick: () => { if (window.T2VNUpdate) T2VNUpdate.openModal(form.updates.channel, true); },
+          }, "立即檢查更新"),
+          h("button", {
+            class: "sm",
+            onclick: () => { if (window.T2VNUpdate) T2VNUpdate.showLogModal(); },
+          }, "查看更新日誌")));
+    })());
 
   const panes = { ai: paneAi, comfy: paneComfy, general: paneGeneral };
   const tabBtns = {};

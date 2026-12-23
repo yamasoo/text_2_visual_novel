@@ -50,7 +50,22 @@ if not exist config.yaml (
   echo.
 )
 
-rem ---- 4. start the studio with the venv python
+rem ---- 4. start the studio with the venv python (exit code 42 = self-update & restart)
+:run_loop
 echo [run] %PY%
 "%PY%" -m t2vn.server %*
-if errorlevel 1 pause
+set "EXIT_CODE=%ERRORLEVEL%"
+
+if "%EXIT_CODE%"=="42" (
+  echo [update] running updater...
+  "%PY%" tools\updater.py
+  if errorlevel 1 (
+    echo [update] Update failed! Check .t2vn\update.log for details.
+    pause
+    exit /b 1
+  )
+  echo [update] Update complete. Restarting studio...
+  goto run_loop
+)
+
+if not "%EXIT_CODE%"=="0" pause

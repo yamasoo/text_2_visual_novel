@@ -24,7 +24,7 @@ from .annotate import annotate_chapter_to_disk
 from .config import Config, load_config
 from .errors import T2vnError
 from .extract import extract_book
-from . import art_cards, art_cards_studio, art_gen, avg_lab, avg_export, single_scene, short_lab, runtime_probe, cutin_lib, lab_styles, part_detect, art_studio, audio_gen, bible, candidate_files, export_studio, history, jobrecords, overview, style_edit, visual_lab, scene_lab
+from . import art_cards, art_cards_studio, art_gen, avg_lab, avg_export, single_scene, short_lab, runtime_probe, cutin_lib, lab_styles, part_detect, art_studio, audio_gen, bible, candidate_files, export_studio, history, jobrecords, overview, self_update, style_edit, visual_lab, scene_lab
 from . import sherpa_tts, voice_gen, voice_lines
 from . import comic
 from .chunked import chunk_chars_for
@@ -169,6 +169,77 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
         return JSONResponse({"error": str(exc)}, status_code=400)
 
     # ---- 狀態與設定
+    @app.get("/api/health")
+    def health():
+        root = ctx.config.project_root
+        return {
+            "status": "ok",
+            "version": self_update.VERSION,
+            "commit": self_update.current_commit(root),
+            "branch": self_update.current_branch(root),
+        }
+
+    @app.get("/api/system/check-update")
+    def system_check_update(channel: str = "", force: int = 0):
+        upd = ctx.config.updates or {}
+        ch = self_update.normalize_channel(channel or upd.get("channel") or "stable")
+        return self_update.check_update(
+            ctx.config.project_root,
+            channel=ch,
+            force=bool(force),
+            repo=str(upd.get("repo") or ""),
+        )
+
+    @app.get("/api/system/update-log")
+    def system_update_log():
+        return {"log": self_update.read_update_log_tail(ctx.config.project_root)}
+
+    @app.post("/api/system/update")
+    async def system_start_update(request: Request):
+        srv = getattr(app.state, "uvicorn_server", None)
+        if srv is None:
+            return JSONResponse(
+                {"error": "這個執行方式無法自動更新，請改用 start_studio.bat 啟動，或手動執行 git pull。"},
+                status_code=400,
+            )
+        with jobs.lock:
+            active = [m for m in jobs.meta.values() if m.get("ended") is None]
+        if active:
+            return JSONResponse(
+                {"error": f"還有 {len(active)} 個任務正在執行，請等任務完成或先停止再更新。"},
+                status_code=409,
+            )
+        try:
+            body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        except ValueError:
+            body = {}
+        root = ctx.config.project_root
+        upd = ctx.config.updates or {}
+        ch = self_update.normalize_channel((body or {}).get("channel") or upd.get("channel") or "stable")
+        git_mode = self_update.is_git_repo(root)
+        if git_mode:
+            dirty = self_update.git_dirty_files(root)
+            if dirty:
+                sample = "、".join(dirty[:3])
+                return JSONResponse(
+                    {"error": f"工作區有 {len(dirty)} 個未提交的修改（例如：{sample}），已中止更新以避免覆蓋本地檔案。請先提交或暫存後再試。"},
+                    status_code=409,
+                )
+        mode = "git" if git_mode else "zip"
+        eff_ch = ch if git_mode else "stable"
+        self_update.write_update_request(root, channel=eff_ch, mode=mode, repo=str(upd.get("repo") or ""))
+        app.state.update_requested = True
+
+        def stop_later() -> None:
+            import time as _time
+            _time.sleep(0.5)
+            srv.should_exit = True
+            _time.sleep(6.0)
+            srv.force_exit = True
+
+        threading.Thread(target=stop_later, daemon=True).start()
+        return {"ok": True, "mode": mode, "channel": eff_ch, "from_version": self_update.VERSION}
+
     @app.get("/api/state")
     def state():
         c = ctx.config
@@ -1150,6 +1221,139 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
         hdrs = {"Content-Disposition": f'attachment; filename="{item_id}_scene.html"'} if download else None
         return FileResponse(fp, media_type="text/html", headers=hdrs)
 
+    @app.post("/api/lab/single/{item_id}/render")
+    async def single_render(item_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        single_scene.load(work, item_id)
+        fmt = str(body.get("format") or "mp4")
+        seconds = float(body.get("seconds") or 6.0)
+        fps = int(body.get("fps") or 24)
+        size = str(body.get("size") or "source")
+        crf = int(body.get("crf") or 18)
+        software_gl = bool(body.get("software_gl"))
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="streaming", asset=f"{item_id}:render:{fmt}", index=1, total=1, event="start")
+            return single_scene.render_video(
+                config_now, work, item_id,
+                fmt=fmt, seconds=seconds, fps=fps, size=size, crf=crf, software_gl=software_gl,
+            )
+
+        return jobs.start(LAB_ID, "render", [], "Playwright+ffmpeg", run, save_record(work, config_now)).summary()
+
+    @app.get("/api/lab/single/{item_id}/video")
+    def single_video(item_id: str, name: str, download: bool = False):
+        fp = single_scene.render_file_path(lab_work(LAB_ID), item_id, name)
+        media = {
+            ".mp4": "video/mp4",
+            ".webm": "video/webm",
+            ".gif": "image/gif",
+            ".webp": "image/webp",
+        }.get(fp.suffix.lower(), "application/octet-stream")
+        hdrs = {"Content-Disposition": f'attachment; filename="{item_id}_{fp.name}"'} if download else None
+        return FileResponse(fp, media_type=media, headers=hdrs)
+
+    @app.post("/api/lab/single/{item_id}/anim-pack")
+    async def single_anim_pack(item_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        return single_scene.export_anim_pack(
+            ctx.config, lab_work(LAB_ID), item_id,
+            duration_sec=float(body.get("duration_sec") or 5.0),
+            fps=int(body.get("fps") or 24),
+            loop_back=bool(body.get("loop_back", True)),
+            audio_mode=str(body.get("audio_mode") or "off"),
+            motion_preset=str(body.get("motion_preset") or "gentle_idle"),
+            motion_pace=str(body.get("motion_pace") or "medium"),
+            camera_intensity=str(body.get("camera_intensity") or "subtle"),
+            motion_note=str(body.get("motion_note") or ""),
+            subject_action=str(body.get("subject_action") or ""),
+            camera_note=str(body.get("camera_note") or ""),
+            sound_note=str(body.get("sound_note") or ""),
+            voice_note=str(body.get("voice_note") or ""),
+            voice_lang=str(body.get("voice_lang") or "Chinese"),
+            voice_style=str(body.get("voice_style") or ""),
+            bgm_style=str(body.get("bgm_style") or "none"),
+            bgm_tempo=str(body.get("bgm_tempo") or "medium"),
+        )
+
+    @app.get("/api/lab/single/{item_id}/anim-pack.zip")
+    def single_anim_pack_zip(item_id: str):
+        fp = single_scene.anim_pack_zip_path(lab_work(LAB_ID), item_id)
+        return FileResponse(
+            fp,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{item_id}_minimax_pack.zip"'},
+        )
+
+    @app.post("/api/lab/single/{item_id}/minimax")
+    async def single_minimax(item_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        single_scene.load(work, item_id)
+        duration_sec = float(body.get("duration_sec") or 5.0)
+        fps = int(body.get("fps") or 24)
+        loop_back = bool(body.get("loop_back", True))
+        size = str(body.get("size") or "auto")
+        prompt = str(body.get("prompt") or "")
+        turbo = bool(body.get("turbo", False))
+        raw_steps = body.get("steps")
+        steps = int(raw_steps) if raw_steps not in (None, "") else None
+        raw_seed = body.get("seed")
+        seed = int(raw_seed) if raw_seed not in (None, "") else None
+        ref_image_size = str(body.get("ref_image_size") or "match")
+        tiled_vae = bool(body.get("tiled_vae", True))
+        audio_mode = str(body.get("audio_mode") or "off")
+        motion_preset = str(body.get("motion_preset") or "gentle_idle")
+        motion_pace = str(body.get("motion_pace") or "medium")
+        camera_intensity = str(body.get("camera_intensity") or "subtle")
+        motion_note = str(body.get("motion_note") or "")
+        subject_action = str(body.get("subject_action") or "")
+        camera_note = str(body.get("camera_note") or "")
+        sound_note = str(body.get("sound_note") or "")
+        voice_note = str(body.get("voice_note") or "")
+        voice_lang = str(body.get("voice_lang") or "Chinese")
+        voice_style = str(body.get("voice_style") or "")
+        bgm_style = str(body.get("bgm_style") or "none")
+        bgm_tempo = str(body.get("bgm_tempo") or "medium")
+        models = body.get("models") if isinstance(body.get("models"), dict) else None
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="starting", asset=f"{item_id}:minimax", index=1, total=1, event="start")
+            return single_scene.generate_minimax_video(
+                config_now,
+                work,
+                item_id,
+                duration_sec=duration_sec,
+                fps=fps,
+                loop_back=loop_back,
+                size=size,
+                prompt=prompt,
+                steps=steps,
+                turbo=turbo,
+                seed=seed,
+                ref_image_size=ref_image_size,
+                tiled_vae=tiled_vae,
+                audio_mode=audio_mode,
+                motion_preset=motion_preset,
+                motion_pace=motion_pace,
+                camera_intensity=camera_intensity,
+                motion_note=motion_note,
+                subject_action=subject_action,
+                camera_note=camera_note,
+                sound_note=sound_note,
+                voice_note=voice_note,
+                voice_lang=voice_lang,
+                voice_style=voice_style,
+                bgm_style=bgm_style,
+                bgm_tempo=bgm_tempo,
+                models=models,
+                should_stop=lambda: j.stop_requested,
+                on_progress=lambda msg: jobs.update(j, phase="streaming", note=msg),
+            )
+
+        return jobs.start(LAB_ID, "minimax", [], "ComfyUI MiniMax H3", run, save_record(work, config_now)).summary()
+
     @app.get("/api/runtime/status")
     def runtime_status(force: bool = False):
         return runtime_probe.status(ctx.config, force=force)
@@ -2047,11 +2251,16 @@ def main(argv: list[str] | None = None) -> int:
     from .config import DEFAULT_CONFIG_PATH
 
     config_path = Path(args.config) if args.config else DEFAULT_CONFIG_PATH
+    app = create_app(config, config_path=config_path, port=port)
+    uv_config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    uv_server = uvicorn.Server(uv_config)
+    app.state.uvicorn_server = uv_server
+    app.state.update_requested = False
     try:
-        uvicorn.run(create_app(config, config_path=config_path, port=port), host="127.0.0.1", port=port, log_level="warning")
+        uv_server.run()
     finally:
         runtime_probe._cleanup_proc()
-    return 0
+    return 42 if getattr(app.state, "update_requested", False) else 0
 
 
 if __name__ == "__main__":

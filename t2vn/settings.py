@@ -80,6 +80,7 @@ def read_settings(config: Config, config_path: Path | None, running_port: int | 
         "stage_llm": copy.deepcopy(config.stage_llm),
         "local_runtime": copy.deepcopy(config.local_runtime),
         "lab_style": copy.deepcopy(config.lab_style),
+        "updates": copy.deepcopy(config.updates),
         "server": {"port": config.server_port, "running_port": running_port},
     }
 
@@ -283,6 +284,32 @@ def apply_settings(config_path: Path, changes: dict[str, Any]) -> Config:
             raw["lab_style"] = ls
         else:
             raw.pop("lab_style", None)
+    upd_in = changes.get("updates")
+    if isinstance(upd_in, dict):
+        upd = dict(raw.get("updates") or {})
+        if "auto_check" in upd_in:
+            if bool(upd_in["auto_check"]):
+                upd.pop("auto_check", None)   # 預設 true，省去冗餘欄位
+            else:
+                upd["auto_check"] = False
+        if "channel" in upd_in:
+            ch = str(upd_in["channel"] or "stable").strip().lower()
+            if ch not in ("stable", "dev"):
+                raise SettingsError("updates.channel must be 'stable' or 'dev'")
+            if ch == "stable":
+                upd.pop("channel", None)      # 預設 stable
+            else:
+                upd["channel"] = ch
+        if "repo" in upd_in:
+            rp = str(upd_in["repo"] or "").strip()
+            if rp:
+                upd["repo"] = rp
+            else:
+                upd.pop("repo", None)
+        if upd:
+            raw["updates"] = upd
+        else:
+            raw.pop("updates", None)
     if isinstance(changes.get("tagcomplete"), dict):
         tc = dict(raw.get("tagcomplete") or {})
         for key in ("tag_csv", "tag_zh_csv", "forge_dir"):

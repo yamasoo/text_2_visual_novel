@@ -27,6 +27,7 @@ venv/
 
 # 本機安裝的 skill 副本（來源在 skills/）
 .claude/
+.t2vn/
 
 .DS_Store
 Thumbs.db

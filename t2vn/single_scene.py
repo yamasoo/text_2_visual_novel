@@ -9,13 +9,15 @@ from __future__ import annotations
 import io
 import json
 import random
+import shutil
 import time
+import zipfile
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 from PIL import Image, ImageChops, ImageFilter
 
-from . import art_gen, scene_lab, visual_lab
+from . import art_gen, minimax_workflow, scene_lab, visual_lab
 from .errors import JobStopped, T2vnError
 
 SINGLE_DIR = "single"
@@ -25,6 +27,9 @@ MOTION_NAME = "motion.png"
 JIGGLE_NAME = "jiggle.png"
 HTML_NAME = "scene.html"
 WE_DIR = "wallpaper_engine"
+RENDER_DIR = "renders"
+RENDER_FORMATS = ("mp4", "webm", "gif", "webp")
+ANIM_PACK_DIR = "anim_pack"
 PERSON_MODEL = "anime_seg/isnetis.onnx"
 FACE_PARTS = ("eyes", "mouth")                  # 眨眼、說話：用筆刷塗區域（斜的也行），ComfyUI 局部重繪成閉眼、張嘴
 FACE_PROMPT = {"eyes": "closed eyes", "mouth": "open mouth, talking"}
@@ -71,6 +76,8 @@ def load(work: Path, item_id: str) -> dict[str, Any]:
     meta["face_masks"] = [k for k in FACE_PARTS if _mask_path(d, k).is_file()]
     meta["face_layers"] = [k for k in FACE_PARTS if (d / f"face_{k}.png").is_file()]
     meta["has_we"] = (d / WE_DIR / "project.json").is_file()
+    meta["renders"] = list_renders(work, item_id)
+    meta["has_anim_pack"] = (d / ANIM_PACK_DIR / "anim_manifest.json").is_file()
     return meta
 
 
@@ -536,3 +543,834 @@ def build(config: Any, work: Path, item_id: str, data: dict[str, Any]) -> dict[s
 
 def options() -> dict[str, Any]:
     return scene_lab.options()
+
+
+def list_renders(work: Path, item_id: str) -> list[dict[str, Any]]:
+    """列出單圖動態場景已輸出的影片／動圖清單（新到舊）。"""
+    rdir = folder(work, item_id) / RENDER_DIR
+    if not rdir.is_dir():
+        return []
+    rows: list[dict[str, Any]] = []
+    for p in rdir.iterdir():
+        if not p.is_file():
+            continue
+        ext = p.suffix.lstrip(".").lower()
+        if ext not in RENDER_FORMATS:
+            continue
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        rows.append({
+            "name": p.name,
+            "format": ext,
+            "size_kb": max(1, round(st.st_size / 1024)),
+            "mtime": round(st.st_mtime, 1),
+        })
+    rows.sort(key=lambda r: r["mtime"], reverse=True)
+    return rows
+
+
+def render_file_path(work: Path, item_id: str, name: str) -> Path:
+    """安全取得 renders/ 下的影片或動圖檔路徑。"""
+    clean = str(name or "").strip()
+    if not clean or "/" in clean or "\\" in clean or ".." in clean:
+        raise SingleError("不合法的影片檔名")
+    ext = Path(clean).suffix.lstrip(".").lower()
+    if ext not in RENDER_FORMATS:
+        raise SingleError("不支援的影片格式：%r" % ext)
+    p = folder(work, item_id) / RENDER_DIR / clean
+    if not p.is_file():
+        raise SingleError("找不到影片檔案：%s" % clean)
+    return p
+
+
+def _resolve_render_size(size_spec: str, source_size: tuple[int, int]) -> tuple[int, int]:
+    spec = str(size_spec or "source").strip().lower()
+    if not spec or spec == "source":
+        w, h = source_size
+    else:
+        parts = spec.split("x")
+        if len(parts) != 2:
+            raise SingleError("解析度格式需為 WxH 或 source：%r" % size_spec)
+        try:
+            w, h = int(parts[0]), int(parts[1])
+        except ValueError as exc:
+            raise SingleError("解析度格式不正確：%r" % size_spec) from exc
+    w = max(64, min(3840, w))
+    h = max(64, min(2160, h))
+    # libx264 / yuv420p 需要偶數寬高
+    w = w - (w % 2)
+    h = h - (h % 2)
+    return w, h
+
+
+def render_video(
+    config: Any,
+    work: Path,
+    item_id: str,
+    *,
+    fmt: str = "mp4",
+    seconds: float = 6.0,
+    fps: int = 24,
+    size: str = "source",
+    crf: int = 18,
+    software_gl: bool = False,
+) -> dict[str, Any]:
+    """用 Playwright 逐格渲染 scene.html 並經 ffmpeg 輸出 MP4／WebM／GIF／WebP（0 VRAM）。"""
+    meta = load(work, item_id)
+    d = folder(work, item_id)
+    html_path = d / HTML_NAME
+    if not html_path.is_file():
+        raise SingleError("請先按「做成動態場景」產生 scene.html，再輸出影片或動圖")
+
+    fmt_clean = str(fmt or "mp4").strip().lower()
+    if fmt_clean not in RENDER_FORMATS:
+        raise SingleError("不支援的格式：%r（支援：%s）" % (fmt, ", ".join(RENDER_FORMATS)))
+    try:
+        sec_val = float(seconds)
+    except (TypeError, ValueError) as exc:
+        raise SingleError("秒數必須是數字") from exc
+    if not 1.0 <= sec_val <= 60.0:
+        raise SingleError("秒數需在 1 到 60 秒之間")
+    try:
+        fps_val = int(fps)
+    except (TypeError, ValueError) as exc:
+        raise SingleError("FPS 必須是整數") from exc
+    if not 10 <= fps_val <= 60:
+        raise SingleError("FPS 需在 10 到 60 之間")
+    try:
+        crf_val = int(crf)
+    except (TypeError, ValueError) as exc:
+        raise SingleError("CRF 必須是整數") from exc
+    if not 10 <= crf_val <= 35:
+        raise SingleError("CRF 需在 10 到 35 之間")
+
+    try:
+        import playwright.sync_api  # noqa: F401
+    except ImportError as exc:
+        raise SingleError(
+            "缺少 playwright：請在工作台環境執行 `pip install playwright`（會自動使用本機 Chrome／Edge），再重試輸出"
+        ) from exc
+    if not shutil.which("ffmpeg"):
+        raise SingleError(
+            "找不到 ffmpeg：輸出影片／動圖需要安裝 ffmpeg 並加入系統 PATH（https://ffmpeg.org）"
+        )
+
+    src_size = tuple(meta.get("size") or (1280, 720))
+    w, h = _resolve_render_size(size, (int(src_size[0]), int(src_size[1])))
+    out_dir = d / RENDER_DIR
+    out_base = out_dir / f"scene_{int(round(sec_val))}s_{fps_val}fps_{w}x{h}"
+    target = out_base.with_suffix("." + fmt_clean)
+    config.assert_writable(target)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    from t2vn_scene import render as scene_render
+
+    argv = [
+        str(html_path),
+        "--out", str(out_base),
+        "--format", fmt_clean,
+        "--seconds", f"{sec_val:g}",
+        "--fps", str(fps_val),
+        "--size", f"{w}x{h}",
+        "--crf", str(crf_val),
+    ]
+    if software_gl:
+        argv.append("--software-gl")
+    try:
+        outs = scene_render.main(argv)
+    except SystemExit as exc:
+        raise SingleError(str(exc) or "逐格渲染失敗") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise SingleError(f"逐格渲染失敗：{exc}") from exc
+
+    out_path = Path(outs[0]) if outs else target
+    if not out_path.is_file():
+        raise SingleError("渲染完成但找不到輸出檔：%s" % out_path.name)
+    return {
+        "file": out_path.name,
+        "format": fmt_clean,
+        "size_kb": max(1, round(out_path.stat().st_size / 1024)),
+        "width": w,
+        "height": h,
+        "seconds": sec_val,
+        "fps": fps_val,
+    }
+
+
+def _minimax_frame_count(duration_sec: float, fps: int = 24) -> int:
+    """MiniMax H3 幀數網格（17k + 5），預設 24fps 下約 5.17 秒 = 124 幀。"""
+    raw = max(22, round(duration_sec * fps))
+    k = max(1, round((raw - 5) / 17))
+    return 17 * k + 5
+
+
+def _minimax_canvas_size(width: int, height: int, *, max_pixels: int = 440_000) -> str:
+    """依原圖長寬比推薦 16GB VRAM 安全的 MiniMax H3 畫布（面積 ≤ ``max_pixels``、32 倍數）。"""
+    w, h = minimax_workflow.compute_safe_canvas(width, height, max_pixels=max_pixels)
+    return f"{w}x{h}"
+
+
+_MINIMAX_DROP_TAGS = {
+    "no_sound", "silent", "sound_effects", "loop", "video", "screencap", "animated",
+    "newest", "absurdres", "highres", "score_7_up", "score_8_up", "score_9", "score_6_up",
+}
+
+
+def _clean_minimax_tags(raw_prompt: str) -> str:
+    """過濾會與 MiniMax H3 衝突的 Danbooru 標籤（如 no_sound、loop、rating:*、screencap）。"""
+    parts: list[str] = []
+    for raw in raw_prompt.replace("\n", ",").split(","):
+        tag = raw.strip()
+        if not tag:
+            continue
+        low = tag.lower().replace(" ", "_")
+        if low in _MINIMAX_DROP_TAGS or low.startswith(("rating:", "score_")):
+            continue
+        parts.append(tag)
+    return ", ".join(parts)[:400]
+
+
+def _fit_reference_png(data: bytes, target_size: tuple[int, int]) -> bytes:
+    """把參考幀／AddGuide 圖等比例裁切並縮放至目標畫布 ``(w, h)``，避免首幀與中途參考幀長寬比不一致造成畫面跳動。"""
+    from PIL import ImageOps
+
+    tw, th = target_size
+    with Image.open(io.BytesIO(data)) as opened:
+        rgb = opened.convert("RGB")
+        if rgb.size == (tw, th):
+            return data
+        fitted = ImageOps.fit(rgb, (tw, th), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+        return _png(fitted)
+
+
+def _fmt_ts(sec: float) -> str:
+    sec = max(0.0, float(sec))
+    mins = int(sec // 60)
+    rem = sec - mins * 60
+    return f"{mins:02d}:{rem:06.3f}"
+
+
+def _composite_face_layer(base_rgb: Image.Image, layer_path: Path) -> Image.Image:
+    """把眼／口透明差分圖層疊回原圖，輸出全圖 RGB 參考幀。"""
+    with Image.open(layer_path) as ov:
+        ov_rgba = ov.convert("RGBA")
+        if ov_rgba.size != base_rgb.size:
+            ov_rgba = ov_rgba.resize(base_rgb.size, Image.Resampling.LANCZOS)
+        composed = Image.alpha_composite(base_rgb.convert("RGBA"), ov_rgba)
+        return composed.convert("RGB")
+
+
+_MOTION_PRESETS: dict[str, str] = {
+    "gentle_idle": "gentle slow breathing motion while hair and clothes sway softly in the breeze",
+    "forward_back": "rhythmic forward-and-back rocking motion along the depth axis, matching the body posture and weight shift",
+    "vertical_bounce": "continuous vertical up-and-down rhythmic motion with natural momentum, soft torso recoil, and hair bounce",
+    "side_sway": "smooth rhythmic side-to-side swaying motion shifting weight evenly between left and right",
+    "lean_in": "deliberate leaning-in motion toward the viewer with subtle shoulder and head tilt",
+    "lean_back": "gradual leaning-back arching motion with relaxed shoulders and subtle chest rise",
+    "circular_roll": "fluid circular hip and torso rolling motion with natural fabric drag and breathing rhythm",
+    "custom": "natural continuous motion following the scene composition and custom direction note",
+}
+
+_MOTION_PACES: dict[str, str] = {
+    "slow": "slow, soft, and restrained",
+    "medium": "steady and natural",
+    "fast": "fast, energetic, and pronounced",
+}
+
+_CAMERA_INTENSITIES: dict[str, str] = {
+    "locked": "the camera remains locked off on a tripod with zero shake",
+    "subtle": "the camera holds mostly steady with very subtle breathing drift",
+    "handheld": "the camera uses natural handheld micro-shake and slight responsive push-in following the motion",
+    "intense": "the camera moves dynamically with pronounced handheld shake, rhythmic dolly push-and-pull, and energetic framing shifts",
+}
+
+
+_BGM_STYLES: dict[str, str] = {
+    "none": "",
+    "jazz": "instrumental jazz",
+    "blues": "instrumental blues",
+    "rock": "instrumental rock",
+    "piano": "solo piano",
+    "violin": "solo violin",
+}
+
+_BGM_TEMPOS: dict[str, str] = {
+    "slow": "slow tempo",
+    "medium": "moderate tempo",
+    "fast": "fast tempo",
+}
+
+
+def _build_motion_script(
+    *,
+    motion_preset: str = "gentle_idle",
+    motion_pace: str = "medium",
+    camera_intensity: str = "subtle",
+    motion_note: str = "",
+    subject_action: str = "",
+    camera_note: str = "",
+    sound_note: str = "",
+    voice_note: str = "",
+    voice_lang: str = "Chinese",
+    voice_style: str = "",
+    bgm_style: str = "none",
+    bgm_tempo: str = "medium",
+    audio_mode: str = "off",
+) -> dict[str, str]:
+    preset = str(motion_preset or "gentle_idle").strip().lower()
+    if preset not in _MOTION_PRESETS:
+        preset = "gentle_idle"
+    pace = str(motion_pace or "medium").strip().lower()
+    if pace not in _MOTION_PACES:
+        pace = "medium"
+    cam = str(camera_intensity or "subtle").strip().lower()
+    if cam not in _CAMERA_INTENSITIES:
+        cam = "subtle"
+    aud = str(audio_mode or "off").strip().lower()
+    if aud not in ("off", "ambient", "full"):
+        aud = "off"
+    lang = str(voice_lang or "Chinese").strip()
+    if lang not in ("Chinese", "Japanese", "English", "Korean"):
+        lang = "Chinese"
+    bgm = str(bgm_style or "none").strip().lower()
+    if bgm not in _BGM_STYLES:
+        bgm = "none"
+    tempo = str(bgm_tempo or "medium").strip().lower()
+    if tempo not in _BGM_TEMPOS:
+        tempo = "medium"
+    cam_note = str(camera_note or "").strip()
+    legacy_note = str(motion_note or "").strip()
+    if not cam_note and legacy_note:
+        cam_note = legacy_note
+    return {
+        "preset": preset,
+        "pace": pace,
+        "camera_intensity": cam,
+        "subject_action": str(subject_action or "").strip(),
+        "camera_note": cam_note,
+        "sound_note": str(sound_note or "").strip(),
+        "voice_note": str(voice_note or "").strip(),
+        "voice_lang": lang,
+        "voice_style": str(voice_style or "").strip(),
+        "bgm_style": bgm,
+        "bgm_tempo": tempo,
+        "note": cam_note,
+        "audio_mode": aud,
+    }
+
+
+def export_anim_pack(
+    config: Any,
+    work: Path,
+    item_id: str,
+    *,
+    duration_sec: float = 5.0,
+    fps: int = 24,
+    loop_back: bool = True,
+    audio_mode: str = "off",
+    motion_preset: str = "gentle_idle",
+    motion_pace: str = "medium",
+    camera_intensity: str = "subtle",
+    motion_note: str = "",
+    subject_action: str = "",
+    camera_note: str = "",
+    sound_note: str = "",
+    voice_note: str = "",
+    voice_lang: str = "Chinese",
+    voice_style: str = "",
+    bgm_style: str = "none",
+    bgm_tempo: str = "medium",
+) -> dict[str, Any]:
+    """把單圖動態場景素材打包成 MiniMax H3 Ref2VA + Multiframe 參考幀包與 ZIP。"""
+    meta = load(work, item_id)
+    d = folder(work, item_id)
+    src_path = d / "source.png"
+    if not src_path.is_file():
+        raise SingleError("找不到原圖 source.png")
+
+    try:
+        dur = max(2.0, min(15.0, float(duration_sec)))
+    except (TypeError, ValueError) as exc:
+        raise SingleError("秒數必須是數字") from exc
+    try:
+        fps_val = max(16, min(30, int(fps)))
+    except (TypeError, ValueError) as exc:
+        raise SingleError("FPS 必須是整數") from exc
+
+    pack_dir = d / ANIM_PACK_DIR
+    zip_path = d / f"{ANIM_PACK_DIR}.zip"
+    config.assert_writable(pack_dir / "anim_manifest.json")
+    config.assert_writable(zip_path)
+    pack_dir.mkdir(parents=True, exist_ok=True)
+
+    with Image.open(src_path) as opened:
+        base_rgb = opened.convert("RGB")
+        src_w, src_h = base_rgb.size
+
+    ref_files: list[dict[str, Any]] = []
+    p1 = pack_dir / "ref_01_base.png"
+    art_gen._write_bytes(config, p1, _png(base_rgb))
+    ref_files.append({"picture": "<Picture 1>", "file": p1.name, "role": "base_identity_and_start"})
+
+    idx = 2
+    eyes_path = d / "face_eyes.png"
+    if eyes_path.is_file():
+        p_eyes = pack_dir / f"ref_{idx:02d}_eyes_closed.png"
+        art_gen._write_bytes(config, p_eyes, _png(_composite_face_layer(base_rgb, eyes_path)))
+        ref_files.append({"picture": f"<Picture {idx}>", "file": p_eyes.name, "role": "eyes_closed"})
+        idx += 1
+
+    mouth_path = d / "face_mouth.png"
+    if mouth_path.is_file():
+        p_mouth = pack_dir / f"ref_{idx:02d}_mouth_open.png"
+        art_gen._write_bytes(config, p_mouth, _png(_composite_face_layer(base_rgb, mouth_path)))
+        ref_files.append({"picture": f"<Picture {idx}>", "file": p_mouth.name, "role": "mouth_open"})
+        idx += 1
+
+    total_frames = _minimax_frame_count(dur, fps_val)
+    actual_dur = round((total_frames - 1) / fps_val, 3)
+
+    guides: list[dict[str, Any]] = [{"file": "ref_01_base.png", "picture": "<Picture 1>", "frame_idx": 0, "time_sec": 0.0}]
+    mid_refs = [r for r in ref_files if r["file"] != "ref_01_base.png"]
+    if mid_refs:
+        step_sec = actual_dur / (len(mid_refs) + 1)
+        for i, ref in enumerate(mid_refs, 1):
+            t_sec = round(step_sec * i, 3)
+            guides.append({
+                "file": ref["file"],
+                "picture": ref["picture"],
+                "frame_idx": max(1, min(total_frames - 2, round(t_sec * fps_val))),
+                "time_sec": t_sec,
+            })
+    if loop_back:
+        guides.append({"file": "ref_01_base.png", "picture": "<Picture 1>", "frame_idx": -1, "time_sec": actual_dur})
+
+    # 組合符合官方 MiniMax H3 規範的 Prompt 草稿（英文敘事 + 正面音景 + <d> 原文台詞 + BGM）
+    raw_prompt = str(meta.get("prompt") or "").strip()
+    opts = meta.get("options") if isinstance(meta.get("options"), dict) else {}
+    timeline = opts.get("loop_timeline") if isinstance(opts.get("loop_timeline"), list) else []
+    motion_script = _build_motion_script(
+        motion_preset=motion_preset,
+        motion_pace=motion_pace,
+        camera_intensity=camera_intensity,
+        motion_note=motion_note,
+        subject_action=subject_action,
+        camera_note=camera_note,
+        sound_note=sound_note,
+        voice_note=voice_note,
+        voice_lang=voice_lang,
+        voice_style=voice_style,
+        bgm_style=bgm_style,
+        bgm_tempo=bgm_tempo,
+        audio_mode=audio_mode,
+    )
+    motion_desc = _MOTION_PRESETS[motion_script["preset"]]
+    pace_desc = _MOTION_PACES[motion_script["pace"]]
+    cam_desc = _CAMERA_INTENSITIES[motion_script["camera_intensity"]]
+    subject_action_clean = _clean_minimax_tags(motion_script["subject_action"]) if motion_script["subject_action"] else ""
+    cam_note_clean = _clean_minimax_tags(motion_script["camera_note"]) if motion_script["camera_note"] else ""
+    sound_note_clean = motion_script["sound_note"].strip()
+    voice_text = motion_script["voice_note"].strip()
+    voice_lang_val = motion_script["voice_lang"]
+    voice_style_val = motion_script["voice_style"].strip()
+    bgm_desc = _BGM_STYLES[motion_script["bgm_style"]]
+    bgm_tempo_desc = _BGM_TEMPOS[motion_script["bgm_tempo"]]
+
+    lines: list[str] = []
+    shot1 = f"[Shot 1] At {_fmt_ts(0.0)}, starting from <Picture 1>, {cam_desc}."
+    if motion_script["preset"] == "custom" and (subject_action_clean or cam_note_clean):
+        if subject_action_clean:
+            shot1 += f" Subject action ({pace_desc}): {subject_action_clean}."
+        if cam_note_clean:
+            shot1 += f" Camera and direction: {cam_note_clean}."
+    else:
+        shot1 += f" The character performs {pace_desc} {motion_desc}."
+        if subject_action_clean:
+            shot1 += f" Subject action: {subject_action_clean}."
+        if cam_note_clean:
+            shot1 += f" Camera and direction: {cam_note_clean}."
+    if voice_text:
+        delivery = voice_style_val or "in a soft natural voice"
+        shot1 += f" (S1) says {delivery}: <d>[{voice_lang_val}] {voice_text}</d>"
+    lines.append(shot1)
+    shot_num = 2
+    if mid_refs:
+        for g in guides[1 : 1 + len(mid_refs)]:
+            role = next((r["role"] for r in ref_files if r["file"] == g["file"]), "")
+            desc = "the character blinks naturally with a soft expression" if role == "eyes_closed" else "the character speaks gently with natural lip movement"
+            lines.append(f"[Shot {shot_num}] At {_fmt_ts(g['time_sec'])}, transitioning smoothly through {g['picture']}, {desc}.")
+            shot_num += 1
+    if timeline:
+        seg_step = actual_dur / max(1, min(3, len(timeline)))
+        for idx_t, seg in enumerate(timeline[:3], 1):
+            if not isinstance(seg, dict):
+                continue
+            label = str(seg.get("label") or seg.get("name") or f"phase {idx_t}").strip()
+            t_beat = round(min(actual_dur - 0.1, seg_step * (idx_t - 0.5)), 3)
+            lines.append(f"[Shot {shot_num}] At {_fmt_ts(max(0.1, t_beat))}, maintaining <Picture 1> identity, progression beat ({label}).")
+            shot_num += 1
+    if loop_back:
+        lines.append(f"At {_fmt_ts(actual_dur)}, the motion settles cleanly back toward <Picture 1> for a seamless loop.")
+    if opts.get("nsfw_loop") or opts.get("rhythm") is not None:
+        motion_script["source_loop"] = str(opts.get("nsfw_loop") or "")
+        motion_script["source_rhythm"] = str(opts.get("rhythm") if opts.get("rhythm") is not None else "")
+        motion_script["source_fx_scale"] = str(opts.get("fx_scale") if opts.get("fx_scale") is not None else "")
+    if raw_prompt:
+        clean_tags = _clean_minimax_tags(raw_prompt)
+        if clean_tags:
+            lines.append(f"visual_style_and_subject: {clean_tags}")
+    use_audio_mode = motion_script["audio_mode"]
+    if use_audio_mode in ("ambient", "full") or sound_note_clean or bgm_desc:
+        if sound_note_clean:
+            lines.append(f"overall_soundscape: {sound_note_clean}")
+        elif use_audio_mode == "ambient":
+            lines.append("overall_soundscape: quiet room tone with soft cloth rustle.")
+        elif use_audio_mode == "full":
+            lines.append("overall_soundscape: natural room tone, soft cloth rustle, subtle breathing.")
+        if bgm_desc:
+            lines.append(f"non_diegetic_music: {bgm_desc.capitalize()} music at {bgm_tempo_desc}.")
+        else:
+            lines.append("non_diegetic_music: N/A")
+    prompt_text = "\n".join(lines) + "\n"
+
+    prompt_path = pack_dir / "anim_prompt.txt"
+    art_gen._write_bytes(config, prompt_path, prompt_text.encode("utf-8"))
+
+    manifest = {
+        "format_version": 1,
+        "target_workflow": "MINIMAX-H3-REF2VA-MULTIFRAME",
+        "item_id": item_id,
+        "title": meta.get("title") or item_id,
+        "source_size": [src_w, src_h],
+        "recommended_size": _minimax_canvas_size(src_w, src_h),
+        "fps": fps_val,
+        "total_frames": total_frames,
+        "duration_sec": actual_dur,
+        "cfg": 1,
+        "loop_back": bool(loop_back),
+        "motion_script": motion_script,
+        "ref_images": ref_files,
+        "guides": guides,
+        "prompt_file": prompt_path.name,
+    }
+    manifest_path = pack_dir / "anim_manifest.json"
+    art_gen._write_json(config, manifest_path, manifest)
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(pack_dir.iterdir()):
+            if p.is_file():
+                zf.write(p, arcname=p.name)
+
+    return {
+        "dir": str(pack_dir),
+        "zip_size_kb": max(1, round(zip_path.stat().st_size / 1024)),
+        "ref_count": len(ref_files),
+        "guide_count": len(guides),
+        "total_frames": total_frames,
+        "recommended_size": manifest["recommended_size"],
+        "prompt": prompt_text,
+        "manifest": manifest,
+    }
+
+
+def anim_pack_zip_path(work: Path, item_id: str) -> Path:
+    p = folder(work, item_id) / f"{ANIM_PACK_DIR}.zip"
+    if not p.is_file():
+        raise SingleError("尚未匯出參考幀包，請先按「匯出 MiniMax 參考幀包」")
+    return p
+
+
+class MinimaxBackend(Protocol):
+    """MiniMax H3 Ref2VA ComfyUI 後端介面（正式走 VendorMinimaxBackend，測試注入假物件）。"""
+
+    def object_info(self) -> dict[str, Any]: ...
+    def upload(self, data: bytes, filename: str) -> str: ...
+    def run_video(self, workflow: dict[str, Any], should_stop: Callable[[], bool]) -> list[tuple[str, bytes]]: ...
+
+
+class VendorMinimaxBackend:
+    """包裝 ``vendor.novel_studio.comfy``：查詢節點、上傳參考幀、送出 API workflow 並下載 MP4。"""
+
+    def __init__(self, base_url: str, timeout: int = 3600) -> None:
+        from vendor.novel_studio import comfy
+
+        self.comfy = comfy
+        self.base_url = base_url
+        self.timeout = timeout
+
+    def object_info(self) -> dict[str, Any]:
+        try:
+            return self.comfy.object_info(self.base_url)
+        except self.comfy.ComfyError as exc:
+            raise SingleError(f"無法連線 ComfyUI（{self.base_url}）：{exc}") from exc
+
+    def upload(self, data: bytes, filename: str) -> str:
+        import urllib.request
+        import uuid
+
+        boundary = uuid.uuid4().hex
+        head = "".join(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+            for k, v in (("subfolder", "t2vn_minimax"), ("overwrite", "true"))
+        )
+        head += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{filename}"\r\n'
+            "Content-Type: image/png\r\n\r\n"
+        )
+        body = head.encode("utf-8") + data + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        request = urllib.request.Request(
+            self.base_url.rstrip("/") + "/upload/image",
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=60) as reply:
+                info = json.loads(reply.read().decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SingleError(f"上傳參考幀到 ComfyUI 失敗：{exc}") from exc
+        return f"{info['subfolder']}/{info['name']}" if info.get("subfolder") else info["name"]
+
+    def run_video(self, workflow: dict[str, Any], should_stop: Callable[[], bool]) -> list[tuple[str, bytes]]:
+        import urllib.parse
+        import uuid
+
+        comfy, base = self.comfy, self.base_url
+        try:
+            reply = comfy._req(
+                base,
+                "/prompt",
+                {
+                    "prompt": workflow,
+                    "client_id": uuid.uuid4().hex,
+                    "extra_data": {"extra_pnginfo": {"workflow": {"nodes": [], "widget_idx_map": {}}}},
+                },
+                timeout=30,
+            )
+            if reply.get("node_errors"):
+                raise comfy.ComfyError(comfy._explain_error(400, json.dumps(reply)))
+            pid = reply.get("prompt_id")
+            if not pid:
+                raise comfy.ComfyError("ComfyUI 沒有回傳任務編號：" + json.dumps(reply, ensure_ascii=False)[:300])
+
+            start = time.time()
+            while True:
+                if should_stop():
+                    comfy.interrupt(base, pid)
+                    raise JobStopped("stopped")
+                entry = comfy.history(base, pid)
+                if entry:
+                    err = comfy.status_error(entry)
+                    if err:
+                        raise SingleError(f"ComfyUI 執行失敗：{err}")
+                    if (entry.get("status") or {}).get("completed") or entry.get("outputs"):
+                        break
+                if time.time() - start > self.timeout:
+                    comfy.interrupt(base, pid)
+                    raise SingleError(f"MiniMax H3 算圖逾時（超過 {self.timeout // 60} 分鐘）")
+                time.sleep(1.5)
+
+            files = minimax_workflow.output_videos(entry.get("outputs"))
+            if not files:
+                raise SingleError("ComfyUI 已完成，但歷史紀錄中找不到輸出的影片檔")
+            result: list[tuple[str, bytes]] = []
+            for item in files:
+                query = urllib.parse.urlencode({k: item[k] for k in ("filename", "subfolder", "type")})
+                ext = Path(item["filename"]).suffix.lower() or ".mp4"
+                data = comfy._req(base, "/view?" + query, timeout=300, raw=True)
+                result.append((ext, data))
+            return result
+        except comfy.ComfyError as exc:
+            raise SingleError(str(exc)) from exc
+
+
+def _resolve_minimax_size(size_spec: str, recommended: str, source_size: tuple[int, int] | None = None) -> tuple[int, int]:
+    text = str(size_spec or "auto").strip().lower()
+    if text in ("", "auto", "recommended"):
+        text = recommended
+    elif text == "auto_hd" and source_size:
+        text = _minimax_canvas_size(source_size[0], source_size[1], max_pixels=600_000)
+    if "x" not in text:
+        raise SingleError("解析度格式應為 auto、auto_hd 或 寬x高（例如 832x480）")
+    try:
+        w, h = (int(p.strip()) for p in text.split("x", 1))
+    except ValueError as exc:
+        raise SingleError("解析度格式錯誤：%r" % size_spec) from exc
+    if not (256 <= w <= 2048 and 256 <= h <= 2048):
+        raise SingleError("MiniMax H3 解析度需在 256 到 2048 之間")
+    return minimax_workflow.snap_canvas(w, h)
+
+
+def generate_minimax_video(
+    config: Any,
+    work: Path,
+    item_id: str,
+    *,
+    duration_sec: float = 5.0,
+    fps: int = 24,
+    loop_back: bool = True,
+    size: str = "auto",
+    prompt: str = "",
+    steps: int | None = None,
+    turbo: bool = False,
+    seed: int | None = None,
+    ref_image_size: str = "match",
+    tiled_vae: bool = True,
+    audio_mode: str = "off",
+    motion_preset: str = "gentle_idle",
+    motion_pace: str = "medium",
+    camera_intensity: str = "subtle",
+    motion_note: str = "",
+    subject_action: str = "",
+    camera_note: str = "",
+    sound_note: str = "",
+    voice_note: str = "",
+    voice_lang: str = "Chinese",
+    voice_style: str = "",
+    bgm_style: str = "none",
+    bgm_tempo: str = "medium",
+    models: dict[str, Any] | None = None,
+    backend: MinimaxBackend | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """一鍵打包 MiniMax H3 參考幀、提交 ComfyUI Ref2VA + Multiframe API 並存回 MP4 到 renders/。"""
+    stop_fn = should_stop or (lambda: False)
+    use_audio_mode = str(audio_mode or "off").strip().lower()
+    if use_audio_mode not in ("off", "ambient", "full"):
+        use_audio_mode = "off"
+    if on_progress:
+        on_progress("打包參考幀與時間軸 Prompt")
+    pack = export_anim_pack(
+        config, work, item_id,
+        duration_sec=duration_sec,
+        fps=fps,
+        loop_back=loop_back,
+        audio_mode=use_audio_mode,
+        motion_preset=motion_preset,
+        motion_pace=motion_pace,
+        camera_intensity=camera_intensity,
+        motion_note=motion_note,
+        subject_action=subject_action,
+        camera_note=camera_note,
+        sound_note=sound_note,
+        voice_note=voice_note,
+        voice_lang=voice_lang,
+        voice_style=voice_style,
+        bgm_style=bgm_style,
+        bgm_tempo=bgm_tempo,
+    )
+    manifest = pack["manifest"]
+    pack_dir = Path(pack["dir"])
+    use_prompt = str(prompt or "").strip() or str(pack["prompt"] or "").strip()
+    src_sz = manifest.get("source_size")
+    src_tuple = (int(src_sz[0]), int(src_sz[1])) if isinstance(src_sz, list) and len(src_sz) >= 2 else None
+    w, h = _resolve_minimax_size(size, manifest["recommended_size"], source_size=src_tuple)
+
+    turbo_on = bool(turbo)
+    if seed is None or seed == "" or int(seed) < 0:
+        seed_val = random.randint(1, 2**31 - 1)
+    else:
+        try:
+            seed_val = int(seed)
+        except (TypeError, ValueError) as exc:
+            raise SingleError("種子必須是整數") from exc
+
+    runner = backend or VendorMinimaxBackend(config.comfyui_base_url)
+
+    if on_progress:
+        on_progress("檢查 ComfyUI MiniMax H3 節點與模型")
+    try:
+        resolved_models = minimax_workflow.resolve_models(runner.object_info(), models, turbo=turbo_on)
+    except ValueError as exc:
+        raise SingleError(str(exc)) from exc
+
+    mode = str(resolved_models.get("mode") or "ref2va")
+    if steps is None or steps == "":
+        steps_val = (8 if mode == "fl2va" else 4) if turbo_on else 20
+    else:
+        try:
+            steps_val = int(steps)
+        except (TypeError, ValueError) as exc:
+            raise SingleError("步數必須是整數") from exc
+    if not 1 <= steps_val <= 100:
+        raise SingleError("步數需在 1 到 100 之間")
+
+    if on_progress:
+        on_progress(f"對齊 {len(manifest['ref_images'])} 張參考幀至 {w}×{h} 並上傳至 ComfyUI（{mode} 模式）")
+    uploaded: dict[str, str] = {}
+    ref_names: list[str] = []
+    for ref in manifest["ref_images"]:
+        fname = ref["file"]
+        if fname not in uploaded:
+            raw_data = (pack_dir / fname).read_bytes()
+            fitted_data = _fit_reference_png(raw_data, (w, h))
+            uploaded[fname] = runner.upload(fitted_data, f"{item_id}_{w}x{h}_{fname}")
+        ref_names.append(uploaded[fname])
+
+    guides_mapped: list[dict[str, Any]] = []
+    for g in manifest["guides"]:
+        fname = g["file"]
+        if fname not in uploaded:
+            raw_data = (pack_dir / fname).read_bytes()
+            fitted_data = _fit_reference_png(raw_data, (w, h))
+            uploaded[fname] = runner.upload(fitted_data, f"{item_id}_{w}x{h}_{fname}")
+        guides_mapped.append({"image": uploaded[fname], "frame_idx": int(g["frame_idx"])})
+
+    try:
+        wf = minimax_workflow.build_ref2va_workflow(
+            prompt=use_prompt,
+            ref_images=ref_names,
+            guides=guides_mapped,
+            width=w,
+            height=h,
+            total_frames=int(manifest["total_frames"]),
+            fps=int(manifest["fps"]),
+            seed=seed_val,
+            steps=steps_val,
+            ref_image_size=str(ref_image_size or "match"),
+            models=resolved_models,
+            turbo=turbo_on,
+            tiled_vae=bool(tiled_vae),
+            audio_mode=use_audio_mode,
+            filename_prefix=f"video/t2vn_{item_id}_minimax",
+        )
+    except ValueError as exc:
+        raise SingleError(str(exc)) from exc
+
+    art_gen._write_json(config, pack_dir / "minimax_last_api.json", wf)
+
+    if on_progress:
+        on_progress(f"ComfyUI 算圖中（{w}×{h} · {manifest['total_frames']} 幀 · {steps_val} 步）")
+    outputs = runner.run_video(wf, stop_fn)
+    if not outputs:
+        raise SingleError("ComfyUI 沒有回傳影片資料")
+
+    ext, video_bytes = outputs[0]
+    if ext not in (".mp4", ".webm", ".gif", ".webp"):
+        ext = ".mp4"
+    out_dir = folder(work, item_id) / RENDER_DIR
+    sec_tag = int(round(float(manifest["duration_sec"])))
+    tag = "turbo" if turbo_on else f"{steps_val}st"
+    out_name = f"minimax_{sec_tag}s_{w}x{h}_{tag}_{seed_val % 100000:05d}{ext}"
+    out_path = out_dir / out_name
+    art_gen._write_bytes(config, out_path, video_bytes)
+
+    return {
+        "file": out_path.name,
+        "format": ext.lstrip("."),
+        "size_kb": max(1, round(out_path.stat().st_size / 1024)),
+        "width": w,
+        "height": h,
+        "total_frames": int(manifest["total_frames"]),
+        "fps": int(manifest["fps"]),
+        "duration_sec": float(manifest["duration_sec"]),
+        "seed": seed_val,
+        "steps": steps_val,
+        "turbo": turbo_on,
+        "models": resolved_models,
+        "ref_count": len(ref_names),
+        "guide_count": len(guides_mapped),
+        "prompt": use_prompt,
+    }

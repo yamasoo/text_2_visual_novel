@@ -24,7 +24,7 @@ FE_JOBS_BASE = "/api/fe-jobs"
 TITLES = {
     "annotate": "AI 標註", "extract": "抽取章綱與角色", "art": "出圖（ComfyUI）",
     "tts": "語音生成", "export": "匯出 Ren'Py", "verify": "自動驗收", "package": "打包 Windows 版",
-    "comic": "漫畫（t2c）",
+    "comic": "漫畫（t2c）", "render": "影片／動圖渲染", "minimax": "MiniMax AI 動畫（ComfyUI）",
 }
 
 PHASE_TEXT = {
@@ -182,7 +182,7 @@ class Jobs:
                                           "，" + cursor["speaker"] if cursor.get("speaker") else "")
         chapter = cursor.get("chapter")
         if chapter is None:
-            return PHASE_TEXT.get(cursor.get("phase"), "")
+            return str(cursor.get("note") or "") or PHASE_TEXT.get(cursor.get("phase"), "")
         parts = ["第 %d 章" % chapter]
         if cursor.get("chunk"):
             parts.append("第 %s 塊" % cursor["chunk"])
