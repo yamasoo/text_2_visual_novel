@@ -34,8 +34,8 @@ SCENE_RE = re.compile(r"^ch[0-9]{3}_sc[0-9]{2}$")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,62}$")
 
 SOURCES = ("reference_audio", "voice_design_prompt", "design_then_clone", "speaker_id")
-ENGINES = ("moss-tts-local-1.7b", "moss-tts-delay-8b", "moss-voicegenerator-1.7b", "sherpa-onnx")
-DEFAULT_ENGINE = "moss-tts-local-1.7b"
+ENGINES = ("cosyvoice3", "moss-tts-local-1.7b", "moss-tts-delay-8b", "moss-voicegenerator-1.7b", "sherpa-onnx")
+DEFAULT_ENGINE = "cosyvoice3"
 AUDIO_EXTS = (".wav", ".flac", ".ogg", ".opus", ".mp3")
 LANGUAGES = ("auto", "zh", "en", "ja", "ko")
 MAX_SEED = 2**31 - 1
@@ -230,14 +230,18 @@ def work_audio_path(work: Path, chapter: str, speaker: str, line: str) -> Path:
 
 
 def reference_path(work: Path, value: str) -> Path:
-    """解析參考音路徑：絕對路徑 → ``voice/`` → 作品根目錄。"""
+    """解析參考音路徑：@shared/<檔名> → 共用音庫 → 絕對路徑 → voice/ → 作品根目錄。"""
     text = str(value or "").strip()
     if not text:
         raise VoiceError("reference_audio is empty")
+    if text.startswith("@shared/"):
+        fname = Path(text[len("@shared/"):]).name
+        shared_dir = work.parent / "_lab" / "short" / "voice_refs"
+        return shared_dir / fname
     path = Path(text)
     if path.is_absolute():
         return path
-    for base in (work / VOICE_DIR, work):
+    for base in (work / VOICE_DIR, work, work.parent / "_lab" / "short" / "voice_refs"):
         candidate = base / path
         if candidate.is_file():
             return candidate

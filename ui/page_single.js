@@ -255,8 +255,43 @@ FE.PAGES["lab/single"] = async (ctx) => {
     r && r.wallpaper_engine ? h("div", {}, `Wallpaper Engine 專案：${r.wallpaper_engine}（在 Wallpaper Engine 編輯器「開啟既有專案」選 project.json）`) : "");
   if (item.has_scene) showResult(null);
   const maskLabel = { none: "沒有遮罩（只做視差與粒子）", auto: "自動遮罩", manual: "手動遮罩" }[item.mask_source] || "";
+  let getMinimaxParams = () => ({});
+  let applyMinimaxParams = () => {};
 
-  ctx.view(h("h1", {}, "單圖動態場景"), intro,
+  const origin = (item.origin && item.origin.short_id && item.origin.scene_id) ? item.origin : null;
+  const allRenders = item.renders || [];
+  const latestVideoRender = allRenders.find((r) => r.format === "mp4") || allRenders.find((r) => r.format === "webm") || null;
+  let activePreviewClip = latestVideoRender ? latestVideoRender.name : "";
+  const pushToShort = async (clipName) => {
+    if (!origin) return;
+    const useClip = String(clipName || activePreviewClip || "").trim();
+    const res = await api(`${base}/${item.id}/push-to-short`, { body: useClip ? { clip: useClip } : {} });
+    const msg = res.needs_reextend
+      ? `已回填 ${res.source_clip} 至短篇 ${res.scene_id}（底片已更新，請回短篇重跑延展／混音）`
+      : `已回填 ${res.source_clip} 至短篇 ${res.scene_id}`;
+    say(msg);
+    toast(msg, res.needs_reextend ? "warn" : "ok");
+  };
+  const topPushBtn = origin ? h("button", {
+    type: "button",
+    class: "sm single-btn primary",
+    disabled: !latestVideoRender,
+    title: latestVideoRender ? `將 ${latestVideoRender.name} 回填至短篇 ${origin.scene_id}` : "請先產出 MP4 影片再回填",
+    onclick: async () => {
+      busy(true);
+      try { await pushToShort(activePreviewClip); } catch (e) { fail(e); } finally { busy(false); }
+    },
+  }, `回填 MP4 至短篇 ${origin.scene_id}`) : "";
+  const originBanner = origin ? h("div", {
+    class: "row small",
+    style: "flex-wrap:wrap;gap:10px;align-items:center;padding:8px 12px;margin-bottom:10px;border-radius:8px;background:color-mix(in srgb,var(--accent,#4f8cff) 12%,transparent);border:1px solid color-mix(in srgb,var(--accent,#4f8cff) 40%,transparent)",
+  },
+    badge(`來自短篇「${origin.short_id}」· ${origin.scene_id}`, "info"),
+    origin.title ? h("span", { class: "muted" }, origin.title) : "",
+    topPushBtn,
+    h("a", { class: "sm", href: `#/lab/short/${origin.short_id}` }, "← 返回短篇")) : "";
+
+  ctx.view(h("h1", {}, "單圖動態場景"), intro, originBanner,
     h("div", { style: "display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start" },
       h("div", { style: "flex:2;min-width:340px" },
         foldCard(`目前素材 · ${item.title}`, { tone: "main", open: true, badge: `${item.size[0]}×${item.size[1]}`, badgeKind: "info" },
@@ -321,84 +356,148 @@ FE.PAGES["lab/single"] = async (ctx) => {
           item.face_layers && item.face_layers.length ? h("div", { class: "row", style: "gap:10px;margin-top:8px" },
             item.face_layers.map((k) => h("div", { class: "small" }, k === "eyes" ? "閉眼圖層" : "張嘴圖層",
               h("div", {}, h("img", { src: imgUrl(`face_${k}.png`), style: "max-width:240px;max-height:160px;background:#555;border-radius:4px" }))))) : ""),
-        foldCard("③ 封裝動態場景", { tone: "out", open: true },
-          h("div", { class: "row", style: "flex-wrap:wrap;gap:8px 14px" },
-            h("label", {}, "版面比率 ", fitSel),
-            h("label", {}, "粒子預設 ", presetSel), h("label", {}, "氣氛 ", moodSel), h("span", {}, "風力 ", wind, " ", windText),
-            h("label", {}, useMask, " 使用人物遮罩"), h("label", {}, we, " 同時輸出 Wallpaper Engine")),
-          adultEnabled ? h("div", { class: "stack", style: "gap:8px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,#e84393 10%,transparent)" },
-            h("div", { class: "row", style: "flex-wrap:wrap;gap:10px;align-items:center" },
-              h("label", { class: "small", style: "font-weight:600" }, adultFx, " 啟用 NSFW 動態特效（膚色臉紅／律動／彈性／飛濺／放大框／多段演進循環）"),
-              h("label", { class: "small" }, "循環編排 ", nsfwLoopSel),
-              h("label", { class: "small" }, "預設律動 ", rhythmSel),
-              h("span", { class: "small" }, "特效大小 ", fxScale, " ", fxScaleText)),
-            promptTa,
-            h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center" },
-              btn("WD14 反推標籤（0 VRAM）", async () => {
-                loopStatus.textContent = "正在用本機 WD14 ONNX 反推圖片標籤…";
-                const r = await api(`${base}/${item.id}/wd14-tag`, { body: {} });
-                promptTa.value = r.prompt || "";
-                loopStatus.textContent = `✔ WD14 已反推 ${r.tags ? r.tags.length : 0} 個標籤（${r.model || "wd14"}）`;
-                toast("WD14 標籤反推完成", "ok");
-              }, "gen"),
-              btn("依 Prompt 自動配對體位", async () => {
-                const r = await api(`${base}/${item.id}/plan-loop`, { body: { prompt: promptTa.value, use_llm: false } });
-                nsfwLoopSel.value = r.nsfw_loop;
-                loopStatus.textContent = `✔ 已依 Prompt 配對體位預設：${r.nsfw_loop}`;
-                toast(`已配對：${r.nsfw_loop}`, "ok");
-              }, "primary"),
-              btn("AI 依 Prompt 編排專屬循環", async () => {
-                loopStatus.textContent = "AI 正在依原圖 Prompt 編排多段循環時間軸…";
-                const r = await api(`${base}/${item.id}/plan-loop`, { body: { prompt: promptTa.value, use_llm: true, executor: window.Executors ? Executors.value() : "" } });
-                if (r.llm_error) toast("AI 失敗已退回體位配對：" + r.llm_error, "warn");
-                else toast(`已生成專屬循環「${r.loop_title}」（${(r.loop_timeline || []).length} 段）`, "ok");
-                location.reload();
-              }, "adult"),
-              loopStatus)) : "",
-          h("p", {}, btn("做成動態場景", async () => {
-            say("組合中…");
-            const r = await api(`${base}/${item.id}/build`, {
+        ...(() => {
+          const renders = item.renders || [];
+          const hasVideoRenders = renders.some((rf) => rf.format === "mp4" || rf.format === "webm");
+
+          // Shared chaining & MiniMax state across ③ / ④ / ⑤
+          const selectedClips = [];
+          const cAnchor = h("input", { type: "checkbox", checked: true });
+          const cAutoConcat = h("input", { type: "checkbox", checked: true });
+          const cLoopBack = h("input", { type: "checkbox", checked: false });
+          const cInherit = h("input", { type: "checkbox", checked: true });
+          const cArc = h("select", {}, [
+            ["auto", "自動交替（高潮↔平緩）"],
+            ["escalate", "推進升溫"],
+            ["settle", "收束平緩"],
+            ["keep", "維持前段節奏"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          const cTrans = h("select", {}, [
+            ["cut", "無縫硬切 (cut)"],
+            ["crossfade", "淡化轉場 (crossfade)"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          const cFade = h("input", { type: "number", min: 0.1, max: 2.0, step: 0.05, value: 0.3, style: "width:58px" });
+
+          let activeChainSource = "";
+          let activeChainInfo = "";
+          const modeBannerText = h("span", {});
+          const clearChainBtn = h("button", {
+            type: "button",
+            class: "sm ghost",
+            style: "display:none",
+            onclick: () => setChainMode("", ""),
+          }, "切回自由編輯");
+          const modeBanner = h("div", {
+            class: "row small",
+            style: "flex-wrap:wrap;gap:8px;align-items:center;padding:6px 10px;border-radius:6px;background:color-mix(in srgb,var(--line,#888) 14%,transparent)",
+          }, modeBannerText, clearChainBtn);
+
+          const sendChainBtn = btn("送出此段續接（+5s）", async () => {
+            if (!activeChainSource) return;
+            await submitChain(activeChainSource);
+          }, "gen");
+          sendChainBtn.style.display = "none";
+
+          const setChainMode = (sourceName, infoText) => {
+            activeChainSource = String(sourceName || "").trim();
+            activeChainInfo = String(infoText || "").trim();
+            if (activeChainSource) {
+              modeBanner.style.background = "color-mix(in srgb,var(--accent,#4f8cff) 16%,transparent)";
+              modeBanner.style.border = "1px solid color-mix(in srgb,var(--accent,#4f8cff) 45%,transparent)";
+              modeBannerText.textContent = `目前模式：續接自 ${activeChainSource}${activeChainInfo ? `（${activeChainInfo}）` : ""}`;
+              clearChainBtn.style.display = "";
+              sendChainBtn.style.display = "";
+            } else {
+              modeBanner.style.background = "color-mix(in srgb,var(--line,#888) 14%,transparent)";
+              modeBanner.style.border = "1px solid transparent";
+              modeBannerText.textContent = "目前模式：生成首段影片（可從下方 ⑤ 點「帶入續接建議」切換為續接模式）";
+              clearChainBtn.style.display = "none";
+              sendChainBtn.style.display = "none";
+            }
+          };
+
+          const submitChain = async (sourceVideo) => {
+            const mp = getMinimaxParams();
+            const j = await api(`${base}/${item.id}/minimax/chain`, {
               body: {
-                preset: presetSel.value, mood: moodSel.value, wind: Number(wind.value),
-                use_mask: useMask.checked, wallpaper_engine: we.checked,
-                fit_mode: fitSel.value, adult_fx: adultEnabled && adultFx.checked,
-                rhythm: Number(rhythmSel.value), nsfw_loop: nsfwLoopSel.value,
-                fx_anchors: fxAnchors, fx_scale: Number(fxScale.value),
+                ...mp,
+                source_video: sourceVideo,
+                anchor_original: cAnchor.checked,
+                loop_back: cLoopBack.checked,
+                auto_concat: cAutoConcat.checked,
+                inherit_previous: cInherit.checked,
+                energy_arc: cArc.value,
+                transition: cTrans.value,
+                crossfade_sec: Number(cFade.value) || 0.3,
               },
             });
-            showResult(r); say("完成");
-          }, "ok")), out, status,
-          (() => {
-            const rFmt = h("select", {}, [["mp4", "MP4（H.264）"], ["webm", "WebM（VP9）"], ["gif", "GIF 動圖"], ["webp", "WebP 動圖"]].map(([v, l]) => h("option", { value: v }, l)));
-            const rSec = h("input", { type: "number", min: 1, max: 60, step: 1, value: 6, style: "width:66px" });
-            const rFps = h("select", {}, [[24, "24 fps"], [30, "30 fps"], [16, "16 fps"]].map(([v, l]) => h("option", { value: v }, l)));
-            const rSize = h("select", {}, [
-              ["source", `跟隨原圖（${item.size[0]}×${item.size[1]}）`],
-              ["1280x720", "1280×720（720p）"],
-              ["1920x1080", "1920×1080（1080p）"],
-            ].map(([v, l]) => h("option", { value: v }, l)));
-            const renders = item.renders || [];
-            const latest = renders[0] || null;
-            const previewNode = latest
-              ? (latest.format === "mp4" || latest.format === "webm"
-                  ? h("video", {
-                      src: `${base}/${item.id}/video?name=${encodeURIComponent(latest.name)}&v=${Date.now()}`,
-                      loop: true, controls: true, muted: true, playsinline: true,
-                      style: "display:block;max-width:100%;max-height:360px;border-radius:6px;margin-top:8px;background:#000",
-                    })
-                  : h("img", {
-                      src: `${base}/${item.id}/video?name=${encodeURIComponent(latest.name)}&v=${Date.now()}`,
-                      style: "display:block;max-width:100%;max-height:360px;border-radius:6px;margin-top:8px",
-                    }))
-              : "";
-            const renderLinks = renders.length
-              ? h("div", { class: "row small", style: "flex-wrap:wrap;gap:8px;margin-top:6px" },
-                  h("span", { class: "muted" }, "已輸出："),
-                  ...renders.slice(0, 6).map((rf) => h("a", {
-                    href: `${base}/${item.id}/video?name=${encodeURIComponent(rf.name)}&download=1`,
-                  }, `⬇ ${rf.name}（${rf.size_kb} KB）`)))
-              : "";
-            return h("div", { style: "margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)" },
+            track(j, "尾幀續接影片產出完成", {
+              startText: `已送出尾幀續接任務（來源：${sourceVideo}），等待 ComfyUI 算圖…`,
+            });
+          };
+
+          // ── ③ 0 VRAM 動態場景封裝（HTML／循環輸出） ──
+          const rFmt = h("select", {}, [["mp4", "MP4（H.264）"], ["webm", "WebM（VP9）"], ["gif", "GIF 動圖"], ["webp", "WebP 動圖"]].map(([v, l]) => h("option", { value: v }, l)));
+          const rSec = h("input", { type: "number", min: 1, max: 60, step: 1, value: 6, style: "width:66px" });
+          const rFps = h("select", {}, [[24, "24 fps"], [30, "30 fps"], [16, "16 fps"]].map(([v, l]) => h("option", { value: v }, l)));
+          const rSize = h("select", {}, [
+            ["source", `跟隨原圖（${item.size[0]}×${item.size[1]}）`],
+            ["1280x720", "1280×720（720p）"],
+            ["1920x1080", "1920×1080（1080p）"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+
+          const card3 = foldCard("③ 0 VRAM 動態場景封裝（HTML／循環輸出）", {
+            tone: "out",
+            open: !hasVideoRenders,
+            hint: hasVideoRenders ? "已有 AI 影片，預設收合" : "WebGL 動態網頁與 Playwright 循環錄製",
+          },
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:8px 14px" },
+              h("label", {}, "版面比率 ", fitSel),
+              h("label", {}, "粒子預設 ", presetSel), h("label", {}, "氣氛 ", moodSel), h("span", {}, "風力 ", wind, " ", windText),
+              h("label", {}, useMask, " 使用人物遮罩"), h("label", {}, we, " 同時輸出 Wallpaper Engine")),
+            adultEnabled ? h("div", { class: "stack", style: "gap:8px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,#e84393 10%,transparent)" },
+              h("div", { class: "row", style: "flex-wrap:wrap;gap:10px;align-items:center" },
+                h("label", { class: "small", style: "font-weight:600" }, adultFx, " 啟用 NSFW 動態特效（膚色臉紅／律動／彈性／飛濺／放大框／多段演進循環）"),
+                h("label", { class: "small" }, "循環編排 ", nsfwLoopSel),
+                h("label", { class: "small" }, "預設律動 ", rhythmSel),
+                h("span", { class: "small" }, "特效大小 ", fxScale, " ", fxScaleText)),
+              promptTa,
+              h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center" },
+                btn("WD14 反推標籤（0 VRAM）", async () => {
+                  loopStatus.textContent = "正在用本機 WD14 ONNX 反推圖片標籤…";
+                  const r = await api(`${base}/${item.id}/wd14-tag`, { body: {} });
+                  promptTa.value = r.prompt || "";
+                  loopStatus.textContent = `✔ WD14 已反推 ${r.tags ? r.tags.length : 0} 個標籤（${r.model || "wd14"}）`;
+                  toast("WD14 標籤反推完成", "ok");
+                }, "gen"),
+                btn("依 Prompt 自動配對體位", async () => {
+                  const r = await api(`${base}/${item.id}/plan-loop`, { body: { prompt: promptTa.value, use_llm: false } });
+                  nsfwLoopSel.value = r.nsfw_loop;
+                  loopStatus.textContent = `✔ 已依 Prompt 配對體位預設：${r.nsfw_loop}`;
+                  toast(`已配對：${r.nsfw_loop}`, "ok");
+                }, "primary"),
+                btn("AI 依 Prompt 編排專屬循環", async () => {
+                  loopStatus.textContent = "AI 正在依原圖 Prompt 編排多段循環時間軸…";
+                  const r = await api(`${base}/${item.id}/plan-loop`, { body: { prompt: promptTa.value, use_llm: true, executor: window.Executors ? Executors.value() : "" } });
+                  if (r.llm_error) toast("AI 失敗已退回體位配對：" + r.llm_error, "warn");
+                  else toast(`已生成專屬循環「${r.loop_title}」（${(r.loop_timeline || []).length} 段）`, "ok");
+                  location.reload();
+                }, "adult"),
+                loopStatus)) : "",
+            h("p", {}, btn("做成動態場景", async () => {
+              say("組合中…");
+              const r = await api(`${base}/${item.id}/build`, {
+                body: {
+                  preset: presetSel.value, mood: moodSel.value, wind: Number(wind.value),
+                  use_mask: useMask.checked, wallpaper_engine: we.checked,
+                  fit_mode: fitSel.value, adult_fx: adultEnabled && adultFx.checked,
+                  rhythm: Number(rhythmSel.value), nsfw_loop: nsfwLoopSel.value,
+                  fx_anchors: fxAnchors, fx_scale: Number(fxScale.value),
+                },
+              });
+              showResult(r); say("完成");
+            }, "ok")), out, status,
+            h("div", { style: "margin-top:8px;padding-top:10px;border-top:1px dashed var(--line)" },
               h("div", { class: "small", style: "font-weight:600;margin-bottom:6px" }, "輸出無縫循環影片／動圖（0 VRAM · Playwright + ffmpeg）"),
               h("div", { class: "row", style: "flex-wrap:wrap;gap:8px;align-items:center" },
                 h("label", { class: "small" }, "格式 ", rFmt),
@@ -415,293 +514,474 @@ FE.PAGES["lab/single"] = async (ctx) => {
                     },
                   });
                   track(j, "影片／動圖輸出完成");
-                }, "primary")),
-              renderLinks,
-              previewNode);
-          })(),
-          (() => {
-            const pDur = h("input", { type: "number", min: 2, max: 15, step: 1, value: 5, style: "width:64px" });
-            const pSize = h("select", {}, [
-              ["auto", "自動安全畫布（保留原比例 ~0.44MP，16GB 穩）"],
-              ["auto_hd", "自動進階畫布（保留原比例 ~0.60MP）"],
-              ["832x480", "832×480（16:9 橫圖）"],
-              ["736x576", "736×576（4:3 橫圖）"],
-              ["576x736", "576×736（3:4 直圖）"],
-              ["480x832", "480×832（9:16 直圖）"],
-              ["640x640", "640×640（1:1 方形）"],
-              ["1344x768", "1344×768（16:9 高解析／高 VRAM）"],
-              ["768x1344", "768×1344（9:16 高解析／高 VRAM）"],
-            ].map(([v, l]) => h("option", { value: v }, l)));
-            const pSteps = h("input", { type: "number", min: 1, max: 100, step: 1, placeholder: "自動", style: "width:64px" });
-            const pTurbo = h("input", { type: "checkbox", checked: true });
-            pTurbo.addEventListener("change", () => {
-              pSteps.value = "";
-            });
-            const pTiledVae = h("input", { type: "checkbox", checked: true });
-            const pAudioMode = h("select", {}, [
-              ["off", "靜音（推薦：後製接 TTS/配樂）"],
-              ["ambient", "僅環境音（關人聲/配樂）"],
-              ["full", "原生影音（關 Turbo 較穩）"],
-            ].map(([v, l]) => h("option", { value: v }, l)));
-            const pMotionPreset = h("select", {}, [
-              ["gentle_idle", "輕微呼吸／髮絲飄動"],
-              ["forward_back", "前後律動／推進往復"],
-              ["vertical_bounce", "上下起伏／垂直律動"],
-              ["side_sway", "左右搖擺／橫向律動"],
-              ["lean_in", "向前傾身／靠近鏡頭"],
-              ["lean_back", "向後仰身／遠離鏡頭"],
-              ["circular_roll", "環狀起伏／柔波轉動"],
-              ["custom", "自訂動作描述"],
-            ].map(([v, l]) => h("option", { value: v }, l)));
-            const pMotionPace = h("select", {}, [
-              ["slow", "緩慢／輕柔"],
-              ["medium", "適中／自然"],
-              ["fast", "急促／強烈"],
-            ].map(([v, l]) => h("option", { value: v }, l)));
-            pMotionPace.value = "medium";
-            const pCameraIntensity = h("select", {}, [
-              ["locked", "鎖定機位（無晃動）"],
-              ["subtle", "微幅呼吸（輕漂）"],
-              ["handheld", "手持跟拍（中晃）"],
-              ["intense", "劇烈運鏡（強震推拉）"],
-            ].map(([v, l]) => h("option", { value: v }, l)));
-            pCameraIntensity.value = "subtle";
-            const appendTag = (inputEl, text) => {
-              const cur = String(inputEl.value || "").trim();
-              if (!cur) { inputEl.value = text; return; }
-              const parts = cur.split(",").map((s) => s.trim()).filter(Boolean);
-              if (parts.includes(text)) {
-                inputEl.value = parts.filter((s) => s !== text).join(", ");
-              } else {
-                parts.push(text);
-                inputEl.value = parts.join(", ");
-              }
-            };
-            const chipRow = (label, chips, targetEl) => h("div", { class: "row", style: "flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px" },
-              h("span", { class: "small muted", style: "min-width:56px" }, label),
-              ...chips.map(([lbl, val]) => h("button", {
-                type: "button",
-                class: "btn small",
-                style: "padding:1px 6px;font-size:11px",
-                onclick: () => appendTag(targetEl, val),
-              }, lbl)));
+                }, "primary"))));
 
-            const pSubjectAction = h("input", {
-              type: "text",
-              placeholder: "主體動作敘述（建議英文，描述人物身體／表情／手部動作，如 blinks gently and brushes hair aside）",
-              style: "flex:1;min-width:220px",
-            });
-            const pCameraNote = h("input", {
-              type: "text",
-              placeholder: "鏡頭／運鏡細節（建議英文，如 Push In with small amplitude at slow speed）",
-              style: "flex:1;min-width:220px",
-            });
-            const pSoundNote = h("input", {
-              type: "text",
-              placeholder: "聲音／環境音（建議英文，對應 overall_soundscape，留空依音訊模式決定）",
-              style: "flex:1;min-width:220px",
-            });
-            const pVoiceLang = h("select", {}, [
-              ["Chinese", "中文 [Chinese]"],
-              ["Japanese", "日文 [Japanese]"],
-              ["English", "英文 [English]"],
-              ["Korean", "韓文 [Korean]"],
-            ].map(([v, l]) => h("option", { value: v }, l)));
-            const pVoiceStyle = h("input", {
-              type: "text",
-              placeholder: "語氣／音色（英文，如 in a soft whisper）",
-              style: "width:180px",
-            });
-            const pVoiceNote = h("input", {
-              type: "text",
-              placeholder: "選填台詞（直接填原文，會包進 <d>[語言] 台詞</d>）",
-              style: "flex:1;min-width:200px",
-            });
-            const pBgmStyle = h("select", {}, [
-              ["none", "無配樂（N/A）"],
-              ["jazz", "Jazz 爵士"],
-              ["blues", "藍調 Blues"],
-              ["rock", "Rock 搖滾"],
-              ["piano", "鋼琴 Piano"],
-              ["violin", "提琴 Violin"],
-            ].map(([v, l]) => h("option", { value: v }, l)));
-            const pBgmTempo = h("select", {}, [
-              ["slow", "慢"],
-              ["medium", "中"],
-              ["fast", "快"],
-            ].map(([v, l]) => h("option", { value: v }, l)));
-            pBgmTempo.value = "medium";
-            const pSeed = h("input", { type: "number", min: 0, step: 1, placeholder: "隨機", style: "width:96px" });
-            const pLoop = h("input", { type: "checkbox", checked: true });
-            const pPrompt = h("textarea", {
-              rows: 3,
-              placeholder: "留空則自動由原圖與時間軸產生 MiniMax H3 英文 Prompt；按「匯出 MiniMax 參考幀包」可先預覽並微調草稿。",
-              style: "width:100%;margin-top:6px;font-family:var(--mono,monospace);font-size:12px",
-            });
-            const packOut = h("div", { class: "stack small", style: "margin-top:6px" });
-            if (item.has_anim_pack) {
-              packOut.append(h("div", { class: "row" },
-                h("a", { href: `${base}/${item.id}/anim-pack.zip` }, "⬇ 下載既有 MiniMax 參考幀包（ZIP）")));
+          // ── ④ AI 影片生成設定（MiniMax H3） ──
+          const pDur = h("input", { type: "number", min: 2, max: 15, step: 1, value: 5, style: "width:64px" });
+          const pSize = h("select", {}, [
+            ["auto", "自動安全畫布（保留原比例 ~0.44MP，16GB 穩）"],
+            ["auto_hd", "自動進階畫布（保留原比例 ~0.60MP）"],
+            ["832x480", "832×480（16:9 橫圖）"],
+            ["736x576", "736×576（4:3 橫圖）"],
+            ["576x736", "576×736（3:4 直圖）"],
+            ["480x832", "480×832（9:16 直圖）"],
+            ["640x640", "640×640（1:1 方形）"],
+            ["1344x768", "1344×768（16:9 高解析／高 VRAM）"],
+            ["768x1344", "768×1344（9:16 高解析／高 VRAM）"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          const pSteps = h("input", { type: "number", min: 1, max: 100, step: 1, placeholder: "自動", style: "width:64px" });
+          const pTurbo = h("input", { type: "checkbox", checked: true });
+          pTurbo.addEventListener("change", () => {
+            pSteps.value = "";
+          });
+          const pTiledVae = h("input", { type: "checkbox", checked: true });
+          const pAudioMode = h("select", {}, [
+            ["off", "靜音（推薦：後製接 TTS/配樂）"],
+            ["ambient", "僅環境音（關人聲/配樂）"],
+            ["full", "原生影音（關 Turbo 較穩）"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          const pMotionPreset = h("select", {}, [
+            ["gentle_idle", "輕微呼吸／髮絲飄動"],
+            ["forward_back", "前後律動／推進往復"],
+            ["vertical_bounce", "上下起伏／垂直律動"],
+            ["side_sway", "左右搖擺／橫向律動"],
+            ["lean_in", "向前傾身／靠近鏡頭"],
+            ["lean_back", "向後仰身／遠離鏡頭"],
+            ["circular_roll", "環狀起伏／柔波轉動"],
+            ["custom", "自訂動作描述"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          const pMotionPace = h("select", {}, [
+            ["slow", "緩慢／輕柔"],
+            ["medium", "適中／自然"],
+            ["fast", "急促／強烈"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          pMotionPace.value = "medium";
+          const pCameraIntensity = h("select", {}, [
+            ["locked", "鎖定機位（無晃動）"],
+            ["subtle", "微幅呼吸（輕漂）"],
+            ["handheld", "手持跟拍（中晃）"],
+            ["intense", "劇烈運鏡（強震推拉）"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          pCameraIntensity.value = "subtle";
+          const appendTag = (inputEl, text) => {
+            const cur = String(inputEl.value || "").trim();
+            if (!cur) { inputEl.value = text; return; }
+            const parts = cur.split(",").map((s) => s.trim()).filter(Boolean);
+            if (parts.includes(text)) {
+              inputEl.value = parts.filter((s) => s !== text).join(", ");
+            } else {
+              parts.push(text);
+              inputEl.value = parts.join(", ");
             }
-            return h("div", { style: "margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)" },
-              h("div", { class: "small", style: "font-weight:600;margin-bottom:6px" }, "MiniMax H3 Ref2VA + Multiframe AI 動畫（參考幀包／一鍵送 ComfyUI 產出 MP4）"),
-              h("div", { class: "small muted", style: "margin-bottom:6px" }, "本機 H3-Base 建議以英文撰寫鏡頭與音景；只有 <d> 台詞可直接填中文／日文／英文。點快捷鈕可快速增減詞彙並手動修改。"),
-              h("div", { class: "row", style: "flex-wrap:wrap;gap:8px;align-items:center" },
-                h("label", { class: "small" }, "目標秒數 ", pDur),
-                h("label", { class: "small" }, "畫布 ", pSize),
-                h("label", { class: "small" }, "步數 ", pSteps),
-                h("label", { class: "small" }, pTurbo, " Turbo LoRA 加速"),
-                h("label", { class: "small" }, pTiledVae, " Tiled VAE 省顯存"),
-                h("label", { class: "small" }, "音訊 ", pAudioMode),
-                h("label", { class: "small" }, "種子 ", pSeed),
-                h("label", { class: "small" }, pLoop, " 尾幀釘回原圖（無縫循環 frame_idx = -1）")),
-              h("div", { class: "row", style: "flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px" },
-                h("label", { class: "small" }, "動作方向 ", pMotionPreset),
-                h("label", { class: "small" }, "節奏 ", pMotionPace),
-                h("label", { class: "small" }, "運鏡 ", pCameraIntensity),
-                adultEnabled ? btn("從上方循環編排帶入", () => {
-                  const loopMap = {
-                    auto_escalate: { preset: "forward_back", cam: "handheld", cNote: "gradual escalation from gentle drift to energetic push-in", sNote: "soft breathing building into rhythmic cloth rustle" },
-                    cowgirl: { preset: "vertical_bounce", cam: "handheld", cNote: "vertical bounce with natural hair rebound and slight upward tilt", sNote: "rhythmic cloth rustle, soft breathing" },
-                    doggystyle: { preset: "forward_back", cam: "intense", cNote: "forward-back depth thrusting with dynamic push-and-pull shock framing", sNote: "energetic cloth rustle, breathless panting" },
-                    missionary: { preset: "forward_back", cam: "subtle", cNote: "close-angle forward rocking motion with slow push-in", sNote: "quiet indoor room tone, soft warm breathing" },
-                    oral_service: { preset: "lean_in", cam: "subtle", cNote: "tight close-up with small fast head motion", sNote: "quiet room tone, soft gentle breathing" },
-                    foreplay_tease: { preset: "gentle_idle", cam: "locked", cNote: "slow deep chest rise and soft gaze", sNote: "quiet room tone, gentle heartbeat and soft breathing" },
-                    climax_loop: { preset: "forward_back", cam: "intense", cNote: "rapid high-energy motion, rhythmic camera shake, brief bright highlight pulse and radial motion blur", sNote: "intense breathless panting, rapid cloth rustle" },
-                    afterglow_rest: { preset: "gentle_idle", cam: "subtle", cNote: "slow recovering breathing, relaxed shoulders, gentle camera pull-out", sNote: "quiet room tone, slow calm sighs" },
-                  };
-                  const chosen = loopMap[nsfwLoopSel.value];
-                  if (chosen) {
-                    pMotionPreset.value = chosen.preset;
-                    pCameraIntensity.value = chosen.cam;
-                    pCameraNote.value = chosen.cNote;
-                    pSoundNote.value = chosen.sNote;
-                  }
-                  const rVal = Number(rhythmSel.value);
-                  if (!Number.isNaN(rVal)) {
-                    pMotionPace.value = rVal >= 3 ? "fast" : (rVal <= 1 ? "slow" : "medium");
-                  }
-                  toast("已從上方循環編排帶入建議的動作／節奏／運鏡，可再手動微調", "ok");
-                }, "gen") : ""),
-              h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px" },
-                h("span", { class: "small muted", style: "min-width:56px" }, "主體動作"), pSubjectAction),
-              chipRow("預設動作", [
-                ["眨眼微笑", "blinks gently with a warm subtle smile"],
-                ["撩髮甩髮", "hair sways and lifts naturally while brushing strands aside"],
-                ["呼吸起伏", "chest rises and falls softly with calm steady breathing"],
-                ["轉頭看鏡頭", "turns head slightly toward the camera with eye contact"],
-                ["輕咬下唇", "lightly bites lower lip with a shy expression"],
-                ["身體前傾", "leans upper body forward smoothly shifting weight"],
-                ["身體後仰", "leans back arching shoulders smoothly"],
-                ["揮手致意", "waves hand gently toward the viewer"],
-                ["輕輕點頭", "nods softly in agreement"],
-                ["雙手抱胸", "rests arms comfortably across the chest"],
-              ], pSubjectAction),
-              h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px" },
-                h("span", { class: "small muted", style: "min-width:56px" }, "鏡頭/運鏡"), pCameraNote),
-              chipRow("快捷運鏡", [
-                ["慢推 Push In", "the camera pushes in with small amplitude at slow speed"],
-                ["慢拉 Pull Out", "the camera pulls out with small amplitude at slow speed"],
-                ["左搖 Pan Left", "the camera pans left smoothly"],
-                ["上仰 Tilt Up", "the camera tilts up gently"],
-                ["變焦 Zoom In", "the camera zooms in slightly"],
-                ["環繞 Arc", "smooth arc shot around the subject"],
-                ["第一人稱 POV", "first-person POV perspective"],
-                ["微晃", "the camera shakes slightly"],
-                ["強晃", "the camera shakes strongly"],
-                ["鎖定機位", "static shot on a tripod"],
-              ], pCameraNote),
-              h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px" },
-                h("span", { class: "small muted", style: "min-width:56px" }, "聲音/環境"), pSoundNote),
-              chipRow("快捷音景", [
-                ["室內安靜", "quiet indoor room tone"],
-                ["衣料摩擦", "gentle cloth rustle"],
-                ["輕微呼吸", "soft subtle breathing"],
-                ["微風聲", "soft breeze rustling"],
-                ["窗外雨聲", "gentle rain tapping outside the window"],
-                ["完全靜音 N/A", "N/A"],
-              ], pSoundNote),
-              h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px" },
-                h("span", { class: "small muted", style: "min-width:56px" }, "語音/台詞"), pVoiceLang, pVoiceStyle, pVoiceNote),
-              chipRow("語氣快捷", [
-                ["溫柔低語", "in a soft gentle whisper"],
-                ["輕喘氣音", "in a breathless quiet tone"],
-                ["平靜旁白(閉嘴)", "in an off-screen voiceover while lips stay closed"],
-                ["緊張急促", "in a hurried tense voice"],
-              ], pVoiceStyle),
-              h("div", { class: "row", style: "flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px" },
-                h("span", { class: "small muted", style: "min-width:56px" }, "BGM 配樂"),
-                pBgmStyle,
-                h("label", { class: "small" }, "節奏 ", pBgmTempo)),
-              pPrompt,
-              h("div", { class: "row", style: "flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px" },
-                btn("匯出 MiniMax 參考幀包", async () => {
-                  const res = await api(`${base}/${item.id}/anim-pack`, {
-                    body: {
-                      duration_sec: Number(pDur.value) || 5,
-                      fps: 24,
-                      loop_back: pLoop.checked,
-                      audio_mode: pAudioMode.value,
-                      motion_preset: pMotionPreset.value,
-                      motion_pace: pMotionPace.value,
-                      camera_intensity: pCameraIntensity.value,
-                      subject_action: pSubjectAction.value.trim(),
-                      camera_note: pCameraNote.value.trim(),
-                      sound_note: pSoundNote.value.trim(),
-                      voice_note: pVoiceNote.value.trim(),
-                      voice_lang: pVoiceLang.value,
-                      voice_style: pVoiceStyle.value.trim(),
-                      bgm_style: pBgmStyle.value,
-                      bgm_tempo: pBgmTempo.value,
-                    },
-                  });
-                  if (res.prompt) pPrompt.value = res.prompt;
-                  packOut.replaceChildren(
-                    h("div", { class: "row", style: "gap:8px;flex-wrap:wrap" },
-                      badge(`${res.ref_count} 張參考幀 · ${res.total_frames} 幀 · 建議 ${res.recommended_size}`, "ok"),
-                      h("a", { href: `${base}/${item.id}/anim-pack.zip?v=${Date.now()}` }, `⬇ 下載參考幀包 ZIP（${res.zip_size_kb} KB）`)));
-                  toast("已匯出 MiniMax 參考幀包，可微調 Prompt 後直接送 ComfyUI", "ok");
-                }, "gen"),
-                btn("一鍵送 ComfyUI 產出 MP4", async () => {
-                  const rawSeed = String(pSeed.value || "").trim();
-                  const rawSteps = String(pSteps.value || "").trim();
-                  const j = await api(`${base}/${item.id}/minimax`, {
-                    body: {
-                      duration_sec: Number(pDur.value) || 5,
-                      fps: 24,
-                      loop_back: pLoop.checked,
-                      size: pSize.value,
-                      steps: rawSteps === "" ? null : Number(rawSteps),
-                      turbo: pTurbo.checked,
-                      tiled_vae: pTiledVae.checked,
-                      audio_mode: pAudioMode.value,
-                      motion_preset: pMotionPreset.value,
-                      motion_pace: pMotionPace.value,
-                      camera_intensity: pCameraIntensity.value,
-                      subject_action: pSubjectAction.value.trim(),
-                      camera_note: pCameraNote.value.trim(),
-                      sound_note: pSoundNote.value.trim(),
-                      voice_note: pVoiceNote.value.trim(),
-                      voice_lang: pVoiceLang.value,
-                      voice_style: pVoiceStyle.value.trim(),
-                      bgm_style: pBgmStyle.value,
-                      bgm_tempo: pBgmTempo.value,
-                      seed: rawSeed === "" ? null : Number(rawSeed),
-                      prompt: pPrompt.value.trim(),
-                    },
-                  });
-                  track(j, "MiniMax H3 MP4 產出完成", {
-                    startText: "已送出 MiniMax H3 任務，等待 ComfyUI 算圖…",
-                    onError: (msg) => {
-                      packOut.replaceChildren(h("div", {
-                        class: "small",
-                        style: "color:var(--err,#e5484d);padding:8px;border:1px solid var(--err,#e5484d);border-radius:6px;white-space:pre-wrap",
-                      }, `MiniMax 送算失敗：${msg}`));
-                    },
-                  });
-                }, "primary")),
-              packOut);
-          })())),
+          };
+          const chipRow = (label, chips, targetEl) => h("div", { class: "row", style: "flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px" },
+            h("span", { class: "small muted", style: "min-width:56px" }, label),
+            ...chips.map(([lbl, val]) => h("button", {
+              type: "button",
+              class: "btn small",
+              style: "padding:1px 6px;font-size:11px",
+              onclick: () => appendTag(targetEl, val),
+            }, lbl)));
+
+          const pSubjectAction = h("input", {
+            type: "text",
+            placeholder: "主體動作敘述（建議英文，描述人物身體／表情／手部動作，如 blinks gently and brushes hair aside）",
+            style: "flex:1;min-width:220px",
+          });
+          const pCameraNote = h("input", {
+            type: "text",
+            placeholder: "鏡頭／運鏡細節（建議英文，如 Push In with small amplitude at slow speed）",
+            style: "flex:1;min-width:220px",
+          });
+          const pSoundNote = h("input", {
+            type: "text",
+            placeholder: "聲音／環境音（建議英文，對應 overall_soundscape，留空依音訊模式決定）",
+            style: "flex:1;min-width:220px",
+          });
+          const pVoiceLang = h("select", {}, [
+            ["Chinese", "中文 [Chinese]"],
+            ["Japanese", "日文 [Japanese]"],
+            ["English", "英文 [English]"],
+            ["Korean", "韓文 [Korean]"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          const pVoiceStyle = h("input", {
+            type: "text",
+            placeholder: "語氣／音色（英文，如 in a soft whisper）",
+            style: "width:180px",
+          });
+          const pVoiceNote = h("input", {
+            type: "text",
+            placeholder: "選填台詞（直接填原文，會包進 <d>[語言] 台詞</d>）",
+            style: "flex:1;min-width:200px",
+          });
+          const pBgmStyle = h("select", {}, [
+            ["none", "無配樂（N/A）"],
+            ["jazz", "Jazz 爵士"],
+            ["blues", "藍調 Blues"],
+            ["rock", "Rock 搖滾"],
+            ["piano", "鋼琴 Piano"],
+            ["violin", "提琴 Violin"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          const pBgmTempo = h("select", {}, [
+            ["slow", "慢"],
+            ["medium", "中"],
+            ["fast", "快"],
+          ].map(([v, l]) => h("option", { value: v }, l)));
+          pBgmTempo.value = "medium";
+          const pSeed = h("input", { type: "number", min: 0, step: 1, placeholder: "隨機", style: "width:96px" });
+          const pLoop = h("input", { type: "checkbox", checked: true });
+          const pPrompt = h("textarea", {
+            rows: 3,
+            placeholder: "留空則自動由原圖與時間軸產生 MiniMax H3 英文 Prompt；按「匯出 MiniMax 參考幀包」可先預覽並微調草稿。",
+            style: "width:100%;margin-top:6px;font-family:var(--mono,monospace);font-size:12px",
+          });
+          getMinimaxParams = () => {
+            const rawSeed = String(pSeed.value || "").trim();
+            const rawSteps = String(pSteps.value || "").trim();
+            return {
+              duration_sec: Number(pDur.value) || 5,
+              fps: 24,
+              size: pSize.value,
+              steps: rawSteps === "" ? null : Number(rawSteps),
+              turbo: pTurbo.checked,
+              tiled_vae: pTiledVae.checked,
+              audio_mode: pAudioMode.value,
+              motion_preset: pMotionPreset.value,
+              motion_pace: pMotionPace.value,
+              camera_intensity: pCameraIntensity.value,
+              subject_action: pSubjectAction.value.trim(),
+              camera_note: pCameraNote.value.trim(),
+              sound_note: pSoundNote.value.trim(),
+              voice_note: pVoiceNote.value.trim(),
+              voice_lang: pVoiceLang.value,
+              voice_style: pVoiceStyle.value.trim(),
+              bgm_style: pBgmStyle.value,
+              bgm_tempo: pBgmTempo.value,
+              seed: rawSeed === "" ? null : Number(rawSeed),
+              prompt: pPrompt.value.trim(),
+            };
+          };
+          applyMinimaxParams = (sug) => {
+            if (!sug || typeof sug !== "object") return;
+            if (sug.motion_preset) pMotionPreset.value = sug.motion_preset;
+            if (sug.motion_pace) pMotionPace.value = sug.motion_pace;
+            if (sug.camera_intensity) pCameraIntensity.value = sug.camera_intensity;
+            if (typeof sug.subject_action === "string") pSubjectAction.value = sug.subject_action;
+            if (typeof sug.camera_note === "string") pCameraNote.value = sug.camera_note;
+            if (typeof sug.sound_note === "string") pSoundNote.value = sug.sound_note;
+            if (sug.audio_mode) pAudioMode.value = sug.audio_mode;
+            if (sug.voice_lang) pVoiceLang.value = sug.voice_lang;
+            if (typeof sug.voice_style === "string") pVoiceStyle.value = sug.voice_style;
+            if (typeof sug.voice_note === "string") pVoiceNote.value = sug.voice_note;
+            if (sug.bgm_style) pBgmStyle.value = sug.bgm_style;
+            if (sug.bgm_tempo) pBgmTempo.value = sug.bgm_tempo;
+          };
+          setChainMode("", "");
+
+          const packOut = h("div", { class: "stack small", style: "margin-top:6px" });
+          if (item.has_anim_pack) {
+            packOut.append(h("div", { class: "row" },
+              h("a", { href: `${base}/${item.id}/anim-pack.zip` }, "⬇ 下載既有 MiniMax 參考幀包（ZIP）")));
+          }
+
+          const card4 = foldCard("④ AI 影片生成設定（MiniMax H3）", {
+            tone: "gen",
+            open: true,
+            hint: "調好參數 → 產出首段 MP4；續接時可從 ⑤ 帶入建議後直接送出",
+          },
+            modeBanner,
+            h("div", { class: "small muted" }, "本機 H3-Base 建議以英文撰寫鏡頭與音景；只有 <d> 台詞可直接填中文／日文／英文。點快捷鈕可快速增減詞彙並手動修改。"),
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:8px;align-items:center" },
+              h("label", { class: "small" }, "目標秒數 ", pDur),
+              h("label", { class: "small" }, "畫布 ", pSize),
+              h("label", { class: "small" }, "步數 ", pSteps),
+              h("label", { class: "small" }, pTurbo, " Turbo LoRA 加速"),
+              h("label", { class: "small" }, pTiledVae, " Tiled VAE 省顯存"),
+              h("label", { class: "small" }, "音訊 ", pAudioMode),
+              h("label", { class: "small" }, "種子 ", pSeed),
+              h("label", { class: "small" }, pLoop, " 尾幀釘回原圖（無縫循環 frame_idx = -1）")),
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:8px;align-items:center" },
+              h("label", { class: "small" }, "動作方向 ", pMotionPreset),
+              h("label", { class: "small" }, "節奏 ", pMotionPace),
+              h("label", { class: "small" }, "運鏡 ", pCameraIntensity),
+              adultEnabled ? btn("從上方循環編排帶入", () => {
+                const loopMap = {
+                  auto_escalate: { preset: "forward_back", cam: "handheld", cNote: "gradual escalation from gentle drift to energetic push-in", sNote: "soft breathing building into rhythmic cloth rustle" },
+                  cowgirl: { preset: "vertical_bounce", cam: "handheld", cNote: "vertical bounce with natural hair rebound and slight upward tilt", sNote: "rhythmic cloth rustle, soft breathing" },
+                  doggystyle: { preset: "forward_back", cam: "intense", cNote: "forward-back depth thrusting with dynamic push-and-pull shock framing", sNote: "energetic cloth rustle, breathless panting" },
+                  missionary: { preset: "forward_back", cam: "subtle", cNote: "close-angle forward rocking motion with slow push-in", sNote: "quiet indoor room tone, soft warm breathing" },
+                  oral_service: { preset: "lean_in", cam: "subtle", cNote: "tight close-up with small fast head motion", sNote: "quiet room tone, soft gentle breathing" },
+                  foreplay_tease: { preset: "gentle_idle", cam: "locked", cNote: "slow deep chest rise and soft gaze", sNote: "quiet room tone, gentle heartbeat and soft breathing" },
+                  climax_loop: { preset: "forward_back", cam: "intense", cNote: "rapid high-energy motion, rhythmic camera shake, brief bright highlight pulse and radial motion blur", sNote: "intense breathless panting, rapid cloth rustle" },
+                  afterglow_rest: { preset: "gentle_idle", cam: "subtle", cNote: "slow recovering breathing, relaxed shoulders, gentle camera pull-out", sNote: "quiet room tone, slow calm sighs" },
+                };
+                const chosen = loopMap[nsfwLoopSel.value];
+                if (chosen) {
+                  pMotionPreset.value = chosen.preset;
+                  pCameraIntensity.value = chosen.cam;
+                  pCameraNote.value = chosen.cNote;
+                  pSoundNote.value = chosen.sNote;
+                }
+                const rVal = Number(rhythmSel.value);
+                if (!Number.isNaN(rVal)) {
+                  pMotionPace.value = rVal >= 3 ? "fast" : (rVal <= 1 ? "slow" : "medium");
+                }
+                toast("已從上方循環編排帶入建議的動作／節奏／運鏡，可再手動微調", "ok");
+              }, "gen") : ""),
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center" },
+              h("span", { class: "small muted", style: "min-width:56px" }, "主體動作"), pSubjectAction),
+            chipRow("預設動作", [
+              ["眨眼微笑", "blinks gently with a warm subtle smile"],
+              ["撩髮甩髮", "hair sways and lifts naturally while brushing strands aside"],
+              ["呼吸起伏", "chest rises and falls softly with calm steady breathing"],
+              ["轉頭看鏡頭", "turns head slightly toward the camera with eye contact"],
+              ["輕咬下唇", "lightly bites lower lip with a shy expression"],
+              ["身體前傾", "leans upper body forward smoothly shifting weight"],
+              ["身體後仰", "leans back arching shoulders smoothly"],
+              ["揮手致意", "waves hand gently toward the viewer"],
+              ["輕輕點頭", "nods softly in agreement"],
+              ["雙手抱胸", "rests arms comfortably across the chest"],
+            ], pSubjectAction),
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center" },
+              h("span", { class: "small muted", style: "min-width:56px" }, "鏡頭/運鏡"), pCameraNote),
+            chipRow("快捷運鏡", [
+              ["慢推 Push In", "the camera pushes in with small amplitude at slow speed"],
+              ["慢拉 Pull Out", "the camera pulls out with small amplitude at slow speed"],
+              ["左搖 Pan Left", "the camera pans left smoothly"],
+              ["上仰 Tilt Up", "the camera tilts up gently"],
+              ["變焦 Zoom In", "the camera zooms in slightly"],
+              ["環繞 Arc", "smooth arc shot around the subject"],
+              ["第一人稱 POV", "first-person POV perspective"],
+              ["微晃", "the camera shakes slightly"],
+              ["強晃", "the camera shakes strongly"],
+              ["鎖定機位", "static shot on a tripod"],
+            ], pCameraNote),
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center" },
+              h("span", { class: "small muted", style: "min-width:56px" }, "聲音/環境"), pSoundNote),
+            chipRow("快捷音景", [
+              ["室內安靜", "quiet indoor room tone"],
+              ["衣料摩擦", "gentle cloth rustle"],
+              ["輕微呼吸", "soft subtle breathing"],
+              ["微風聲", "soft breeze rustling"],
+              ["窗外雨聲", "gentle rain tapping outside the window"],
+              ["完全靜音 N/A", "N/A"],
+            ], pSoundNote),
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:6px;align-items:center" },
+              h("span", { class: "small muted", style: "min-width:56px" }, "語音/台詞"), pVoiceLang, pVoiceStyle, pVoiceNote),
+            chipRow("語氣快捷", [
+              ["溫柔低語", "in a soft gentle whisper"],
+              ["輕喘氣音", "in a breathless quiet tone"],
+              ["平靜旁白(閉嘴)", "in an off-screen voiceover while lips stay closed"],
+              ["緊張急促", "in a hurried tense voice"],
+            ], pVoiceStyle),
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:8px;align-items:center" },
+              h("span", { class: "small muted", style: "min-width:56px" }, "BGM 配樂"),
+              pBgmStyle,
+              h("label", { class: "small" }, "節奏 ", pBgmTempo)),
+            pPrompt,
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:8px;align-items:center" },
+              btn("匯出 MiniMax 參考幀包", async () => {
+                const res = await api(`${base}/${item.id}/anim-pack`, {
+                  body: {
+                    duration_sec: Number(pDur.value) || 5,
+                    fps: 24,
+                    loop_back: pLoop.checked,
+                    audio_mode: pAudioMode.value,
+                    motion_preset: pMotionPreset.value,
+                    motion_pace: pMotionPace.value,
+                    camera_intensity: pCameraIntensity.value,
+                    subject_action: pSubjectAction.value.trim(),
+                    camera_note: pCameraNote.value.trim(),
+                    sound_note: pSoundNote.value.trim(),
+                    voice_note: pVoiceNote.value.trim(),
+                    voice_lang: pVoiceLang.value,
+                    voice_style: pVoiceStyle.value.trim(),
+                    bgm_style: pBgmStyle.value,
+                    bgm_tempo: pBgmTempo.value,
+                  },
+                });
+                if (res.prompt) pPrompt.value = res.prompt;
+                packOut.replaceChildren(
+                  h("div", { class: "row", style: "gap:8px;flex-wrap:wrap" },
+                    badge(`${res.ref_count} 張參考幀 · ${res.total_frames} 幀 · 建議 ${res.recommended_size}`, "ok"),
+                    h("a", { href: `${base}/${item.id}/anim-pack.zip?v=${Date.now()}` }, `⬇ 下載參考幀包 ZIP（${res.zip_size_kb} KB）`)));
+                toast("已匯出 MiniMax 參考幀包，可微調 Prompt 後直接送 ComfyUI", "ok");
+              }, "gen"),
+              btn("一鍵送 ComfyUI 產出 MP4", async () => {
+                const rawSeed = String(pSeed.value || "").trim();
+                const rawSteps = String(pSteps.value || "").trim();
+                const j = await api(`${base}/${item.id}/minimax`, {
+                  body: {
+                    duration_sec: Number(pDur.value) || 5,
+                    fps: 24,
+                    loop_back: pLoop.checked,
+                    size: pSize.value,
+                    steps: rawSteps === "" ? null : Number(rawSteps),
+                    turbo: pTurbo.checked,
+                    tiled_vae: pTiledVae.checked,
+                    audio_mode: pAudioMode.value,
+                    motion_preset: pMotionPreset.value,
+                    motion_pace: pMotionPace.value,
+                    camera_intensity: pCameraIntensity.value,
+                    subject_action: pSubjectAction.value.trim(),
+                    camera_note: pCameraNote.value.trim(),
+                    sound_note: pSoundNote.value.trim(),
+                    voice_note: pVoiceNote.value.trim(),
+                    voice_lang: pVoiceLang.value,
+                    voice_style: pVoiceStyle.value.trim(),
+                    bgm_style: pBgmStyle.value,
+                    bgm_tempo: pBgmTempo.value,
+                    seed: rawSeed === "" ? null : Number(rawSeed),
+                    prompt: pPrompt.value.trim(),
+                  },
+                });
+                track(j, "MiniMax H3 MP4 產出完成", {
+                  startText: "已送出 MiniMax H3 任務，等待 ComfyUI 算圖…",
+                  onError: (msg) => {
+                    packOut.replaceChildren(h("div", {
+                      class: "small",
+                      style: "color:var(--err,#e5484d);padding:8px;border:1px solid var(--err,#e5484d);border-radius:6px;white-space:pre-wrap",
+                    }, `MiniMax 送算失敗：${msg}`));
+                  },
+                });
+              }, "primary"),
+              sendChainBtn),
+            packOut);
+
+          // ── ⑤ 已產出影片 · 預覽／尾幀續接／合併長片 ──
+          const latest = renders[0] || null;
+          const previewHost = h("div", {});
+          const setPreview = (rf) => {
+            if (!rf) { previewHost.replaceChildren(); return; }
+            if (rf.format === "mp4" || rf.format === "webm") activePreviewClip = rf.name;
+            const url = `${base}/${item.id}/video?name=${encodeURIComponent(rf.name)}&v=${Date.now()}`;
+            previewHost.replaceChildren(
+              rf.format === "mp4" || rf.format === "webm"
+                ? h("video", {
+                    src: url,
+                    loop: true, controls: true, muted: true, playsinline: true,
+                    style: "display:block;max-width:100%;max-height:360px;border-radius:6px;background:#000",
+                  })
+                : h("img", {
+                    src: url,
+                    style: "display:block;max-width:100%;max-height:360px;border-radius:6px",
+                  }),
+            );
+          };
+          if (latest) setPreview(latest);
+
+          const concatBtn = h("button", {
+            class: "sm single-btn primary",
+            disabled: true,
+            onclick: async () => {
+              if (selectedClips.length < 2) return;
+              busy(true);
+              try {
+                const j = await api(`${base}/${item.id}/videos/concat`, {
+                  body: {
+                    files: [...selectedClips],
+                    transition: cTrans.value,
+                    crossfade_sec: Number(cFade.value) || 0.3,
+                    fps: 24,
+                  },
+                });
+                track(j, "已合併勾選片段為單一 MP4", { startText: `正在合併 ${selectedClips.length} 段影片…` });
+              } catch (e) { fail(e); } finally { busy(false); }
+            },
+          }, "合併勾選片段");
+          const updateConcatBtn = () => {
+            concatBtn.disabled = selectedClips.length < 2;
+            concatBtn.textContent = selectedClips.length >= 2
+              ? `合併勾選片段（${selectedClips.length} 段）`
+              : "合併勾選片段（請勾選 ≥2 段）";
+          };
+          updateConcatBtn();
+
+          const card5 = foldCard("⑤ 已產出影片 · 預覽／尾幀續接／合併長片", {
+            tone: "ai",
+            open: renders.length > 0,
+            badge: renders.length ? `${renders.length} 支` : "尚無影片",
+            badgeKind: renders.length ? "info" : "",
+          },
+            renders.length
+              ? h("div", { class: "stack", style: "gap:10px" },
+                  previewHost,
+                  origin && hasVideoRenders ? h("div", { class: "row small", style: "flex-wrap:wrap;gap:8px;align-items:center" },
+                    badge(`來自短篇「${origin.short_id}」· ${origin.scene_id}`, "info"),
+                    btn(`回填 MP4 至短篇 ${origin.scene_id}`, async () => { await pushToShort(activePreviewClip); }, "primary"),
+                    h("a", { class: "sm", href: `#/lab/short/${origin.short_id}` }, "← 返回短篇")) : "",
+                  hasVideoRenders ? h("div", { class: "row small", style: "flex-wrap:wrap;gap:8px;align-items:center;padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--accent,#4f8cff) 8%,transparent)" },
+                    h("span", { style: "font-weight:600" }, "續接選項："),
+                    h("label", {}, cAnchor, " 保留原始原圖身分參考"),
+                    h("label", {}, cAutoConcat, " 續接後自動合併長片"),
+                    h("label", {}, cLoopBack, " 尾幀收斂回原圖"),
+                    h("label", {}, cInherit, " 繼承前段氛圍與聲音"),
+                    h("label", {}, "節奏弧線 ", cArc)) : "",
+                  h("div", { class: "stack", style: "gap:6px" },
+                    ...renders.slice(0, 12).map((rf) => {
+                      const isVideo = rf.format === "mp4" || rf.format === "webm";
+                      const kindBadge = rf.kind === "merged"
+                        ? badge("合併長片", "ok")
+                        : (rf.kind === "chain" ? badge("續接片段", "info") : (rf.kind === "minimax" ? badge("MiniMax", "") : ""));
+                      const durBadge = rf.duration_sec ? badge(`${rf.duration_sec}s`, "") : "";
+                      const chk = isVideo ? h("input", {
+                        type: "checkbox",
+                        title: "勾選以合併多段影片（依勾選順序）",
+                        onchange: (e) => {
+                          const idx = selectedClips.indexOf(rf.name);
+                          if (e.target.checked && idx < 0) selectedClips.push(rf.name);
+                          else if (!e.target.checked && idx >= 0) selectedClips.splice(idx, 1);
+                          updateConcatBtn();
+                        },
+                      }) : "";
+                      return h("div", { class: "row small", style: "flex-wrap:wrap;gap:6px;align-items:center" },
+                        chk,
+                        h("a", {
+                          href: `${base}/${item.id}/video?name=${encodeURIComponent(rf.name)}&download=1`,
+                        }, `⬇ ${rf.name}（${rf.size_kb} KB）`),
+                        kindBadge,
+                        durBadge,
+                        isVideo ? h("button", { class: "sm ghost", type: "button", onclick: () => setPreview(rf) }, "預覽") : "",
+                        isVideo ? h("button", {
+                          class: "sm ghost",
+                          type: "button",
+                          title: "讀取這支影片的動作／聲音／節奏，自動推算下一段建議並捲動回 ④ 表單（若前段已有台詞會清空台詞欄）",
+                          onclick: async () => {
+                            try {
+                              const r = await api(`${base}/${item.id}/minimax/chain-suggest?source_video=${encodeURIComponent(rf.name)}&energy_arc=${encodeURIComponent(cArc.value)}`);
+                              if (!r || !r.found || !r.suggestion) {
+                                toast(`找不到 ${rf.name} 的前段設定快照，將沿用目前表單值`, "warn");
+                                return;
+                              }
+                              const sug = r.suggestion;
+                              applyMinimaxParams(sug);
+                              const arcLbl = { escalate: "推進升溫", settle: "收束平緩", keep: "維持前段" }[sug.energy_arc_applied] || sug.energy_arc_applied;
+                              const dlgHint = sug.previous_had_dialogue ? " · 已清空台詞欄" : "";
+                              setChainMode(rf.name, `${arcLbl}${dlgHint}`);
+                              if (card4 && !card4.open) card4.open = true;
+                              if (card4 && card4.scrollIntoView) card4.scrollIntoView({ behavior: "smooth", block: "start" });
+                              toast(`已帶入續接建議並跳至 ④（${arcLbl}${dlgHint}）`, "ok");
+                            } catch (e) { fail(e); }
+                          },
+                        }, "帶入續接建議") : "",
+                        isVideo ? btn("以此尾幀續接 +5s", async () => {
+                          await submitChain(rf.name);
+                        }, "gen") : "",
+                        origin && isVideo ? btn(`回填至 ${origin.scene_id}`, async () => {
+                          await pushToShort(rf.name);
+                        }, "primary") : "");
+                    })),
+                  hasVideoRenders ? h("div", { style: "padding-top:8px;border-top:1px dashed var(--line)" },
+                    h("div", { class: "row small", style: "flex-wrap:wrap;gap:8px;align-items:center" },
+                      h("span", { style: "font-weight:600" }, "批次合併："),
+                      h("label", {}, "轉場 ", cTrans),
+                      h("label", {}, "淡化秒數 ", cFade),
+                      concatBtn),
+                    h("div", { class: "small muted", style: "margin-top:4px" }, "提示：連續續接超過 2–3 段容易累積劣化，建議適時勾選保留原始身分參考或改用多幕切換。")) : "")
+              : h("div", { class: "small muted" }, "尚未產出影片。請先在 ④ 點「一鍵送 ComfyUI 產出 MP4」或在 ③ 輸出 0 VRAM 循環影片。"));
+
+          return [card3, card4, card5];
+        })()),
       h("div", { style: "flex:1;min-width:280px" },
         foldCard("新增一張圖", { tone: "main", open: false }, createCard),
         foldCard(`已有項目（${data.items.length}）`, { tone: "sys", open: true }, list))));

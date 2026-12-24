@@ -29,6 +29,7 @@ from .errors import JobStopped, T2vnError
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CLONE_TEMPLATE = REPO_ROOT / "workflows" / "moss_tts_clone_api.json"
 DEFAULT_DESIGN_TEMPLATE = REPO_ROOT / "workflows" / "moss_tts_design_api.json"
+DEFAULT_COSYVOICE3_TEMPLATE = REPO_ROOT / "workflows" / "cosyvoice3_clone_api.json"
 DESIGN_DIR = "voice/refs"
 TEMP_DIR = "voice/_tmp"
 DEFAULT_TIMEOUT = 1800
@@ -63,7 +64,8 @@ class VendorTtsBackend:
         self.comfy = comfy
         self.base_url = base_url
         self.paths = {"clone": Path(clone_template or DEFAULT_CLONE_TEMPLATE),
-                      "design": Path(design_template or DEFAULT_DESIGN_TEMPLATE)}
+                      "design": Path(design_template or DEFAULT_DESIGN_TEMPLATE),
+                      "cosyvoice3": Path(DEFAULT_COSYVOICE3_TEMPLATE)}
         self.timeout = timeout
         self._uploaded: dict[str, str] = {}
 
@@ -484,6 +486,19 @@ def _workflow_for(work: Path, backend: TtsBackend, line: voice_lines.VoiceLine, 
         raise VoiceGenError(f"{char_id}: unknown voice source {spec.get('source')!r}")
     name = voice_workflow.reference_filename(str(work.name), char_id, reference)
     uploaded = backend.upload_reference(reference, name)
+    eff_engine = str(spec.get("engine") or engine or "").strip().lower()
+    if eff_engine == "cosyvoice3":
+        from . import short_lab
+
+        return short_lab.fill_cosyvoice3_clone(
+            backend.template("cosyvoice3"),
+            text=line.text,
+            reference_audio=uploaded,
+            speed=float(spec.get("speed") if spec.get("speed") not in (None, "") else 1.0),
+            seed=seed,
+            filename_prefix=prefix,
+            audio_format="flac",
+        )
     return voice_workflow.fill_clone(
         backend.template("clone"), text=line.text, seed=seed, reference_audio=uploaded,
         engine=engine, language=language, params=params, filename_prefix=prefix, audio_format="flac")

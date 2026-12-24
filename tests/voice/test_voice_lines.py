@@ -114,7 +114,7 @@ def test_seeds_are_deterministic_and_line_specific():
 
 def test_engine_for_design_uses_voice_generator():
     assert voice_lines.engine_for({"source": "voice_design_prompt"}) == "moss-voicegenerator-1.7b"
-    assert voice_lines.engine_for({"source": "design_then_clone"}) == "moss-tts-local-1.7b"
+    assert voice_lines.engine_for({"source": "design_then_clone"}) == voice_lines.DEFAULT_ENGINE
 
 
 def test_voice_map_round_trip_and_legacy(book):

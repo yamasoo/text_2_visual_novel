@@ -343,6 +343,7 @@ FE.PAGES.settings = async (ctx) => {
   const TABS = [
     ["ai", "AI 執行者"],
     ["comfy", "ComfyUI（出圖）"],
+    ["downloads", "模型／語音下載"],
     ["general", "一般與路徑"],
   ];
   let activeTab = FE.store.get(TAB_KEY, "ai");
@@ -707,7 +708,154 @@ FE.PAGES.settings = async (ctx) => {
           }, "查看更新日誌")));
     })());
 
-  const panes = { ai: paneAi, comfy: paneComfy, general: paneGeneral };
+  /* ---------------------------------------------------------------- 模型／語音下載 */
+  const dlStatusBox = h("div", { class: "stack small" }, "讀取本機音庫與模型狀態中…");
+  const dlResultBox = h("div", { class: "small", style: "display:none;padding:8px 10px;border-radius:6px;border:1px solid var(--ok);margin-top:6px" });
+  const copyText = async (txt) => {
+    try { await navigator.clipboard.writeText(txt); toast("已複製路徑"); }
+    catch (_e) { toast("複製失敗，請手動選取", "bad"); }
+  };
+  const showDlResult = (ok, lines, targetPath) => {
+    dlResultBox.style.display = "";
+    dlResultBox.style.borderColor = ok ? "var(--ok)" : "var(--bad)";
+    dlResultBox.style.color = ok ? "var(--ok)" : "var(--bad)";
+    const children = lines.map((line) => h("div", {}, line));
+    if (targetPath) {
+      children.push(h("div", { class: "row", style: "gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px" },
+        h("code", { style: "user-select:all" }, targetPath),
+        h("button", { type: "button", class: "sm", onclick: () => copyText(targetPath) }, "複製路徑")));
+    }
+    dlResultBox.replaceChildren(...children);
+  };
+  const renderDownloadsStatus = (d) => {
+    const dir = d.voice_refs_dir || "";
+    const slots = d.slots || [];
+    const cosy = d.cosyvoice3 || {};
+    const cosyReady = Boolean(cosy.ready);
+    dlStatusBox.replaceChildren(
+      h("div", { class: "row", style: "gap:8px;align-items:center;flex-wrap:wrap" },
+        h("span", { class: "muted" }, "共用參考音庫路徑："),
+        h("code", { style: "user-select:all" }, dir || "（未知）"),
+        dir ? h("button", { type: "button", class: "sm", onclick: () => copyText(dir) }, "複製路徑") : "",
+        h("span", { class: "grow" }),
+        h("button", { type: "button", class: "sm", onclick: () => loadDownloadsStatus() }, "重新檢查")),
+      h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:6px" },
+        badge(`音庫總計 ${d.voice_refs_total || 0} 檔`, "info"),
+        ...slots.map((s) => badge(`${s.title.split("（")[0]} ${s.installed}/${s.expected}`, s.installed >= s.expected ? "ok" : (s.installed > 0 ? "warn" : ""))),
+        badge(`自訂／角色音檔 ${d.custom_count || 0} 檔`, d.custom_count > 0 ? "ok" : "")),
+      h("hr", { style: "border:none;border-top:1px solid var(--line);margin:8px 0" }),
+      h("div", { class: "row", style: "gap:8px;align-items:center;flex-wrap:wrap" },
+        h("strong", {}, "CosyVoice 3 模型（ComfyUI 本機）："),
+        badge(cosyReady ? "必要檔案就緒" : (cosy.found ? "缺少部分檔案" : "尚未偵測到"), cosyReady ? "ok" : "warn")),
+      cosy.found
+        ? h("div", { class: "small muted" },
+            "偵測位置：", h("code", { style: "user-select:all" }, cosy.resolved_dir || cosy.model_dir),
+            `（必要檔已有：${(cosy.present_files || []).join(", ") || "無"}` +
+            ((cosy.missing_files && cosy.missing_files.length) ? `；缺少：${cosy.missing_files.join(", ")}` : "") + "）")
+        : h("div", { class: "small muted" }, "尚未在常見磁碟偵測到 Fun-CosyVoice3-0.5B 資料夾；首次在 ComfyUI 執行 FL_CosyVoice3_ModelLoader 時會自動下載到該處。"),
+      h("details", { class: "small", style: "margin-top:4px;padding:6px 10px;border-radius:6px;border:1px dashed var(--line)" },
+        h("summary", { style: "cursor:pointer;font-weight:600" }, "[?] 說明：公開版節點與本機精簡版的差異（為何不用抓 9.75 GB）"),
+        h("div", { class: "muted", style: "margin-top:6px;line-height:1.55" },
+          h("div", {}, "・上游公開版 ComfyUI_FL-CosyVoice3 預設沒有過濾檔案，首次下載會把整個 HuggingFace repo（約 9.75 GB）全抓下來，包含一般單句推理用不到的 llm.rl.pt 與 speech_tokenizer_v3.batch.onnx。"),
+          h("div", {}, "・本專案只需 llm.pt、speech_tokenizer_v3.onnx（以及 flow.pt / hift.pt / campplus.onnx / flow.decoder.estimator.fp32.onnx）即可正常 zero-shot 克隆配音。"),
+          h("div", {}, "・若重裝或更新節點，可在 ComfyUI_FL-CosyVoice3\\utils\\model_manager.py 的 download_model_huggingface() 加上："),
+          h("code", { style: "display:block;margin-top:4px;padding:4px 6px;user-select:all" }, 'ignore_patterns=["llm.rl.pt", "speech_tokenizer_v3.batch.onnx"]'))));
+  };
+  const loadDownloadsStatus = async () => {
+    try {
+      const d = await FE.api("/api/settings/downloads");
+      renderDownloadsStatus(d);
+    } catch (err) {
+      dlStatusBox.replaceChildren(h("div", { class: "small bad" }, `讀取下載狀態失敗：${err && err.message ? err.message : err}`));
+    }
+  };
+  const galUrlIn = h("input", { type: "url", placeholder: "貼上公開語音庫網頁 URL（例如 WaveSpeed 繁中／英文／日文語音庫頁）", style: "min-width:340px;flex:1" });
+  const galPrefixSel = h("select", { style: "width:160px" },
+    h("option", { value: "ws_" }, "ws_（繁體中文）"),
+    h("option", { value: "ws_en_" }, "ws_en_（英文）"),
+    h("option", { value: "ws_ja_" }, "ws_ja_（日文）"),
+    h("option", { value: "custom_" }, "custom_（自訂）"));
+  const galOverwriteCb = h("input", { type: "checkbox" });
+  const galBtn = h("button", {
+    type: "button", class: "sm primary",
+    onclick: async () => {
+      const u = galUrlIn.value.trim();
+      if (!u) return toast("請先貼上語音庫網頁 URL", "bad");
+      galBtn.disabled = true;
+      galBtn.textContent = "解析與下載中…";
+      showDlResult(true, ["正在解析網頁音檔清單並下載，請稍候…"], "");
+      try {
+        const res = await FE.api("/api/settings/downloads/voice-gallery", {
+          body: { gallery_url: u, prefix: galPrefixSel.value, overwrite: galOverwriteCb.checked },
+        });
+        if (res.status) renderDownloadsStatus(res.status);
+        const lines = [
+          `✔ 批次下載完成：共解析 ${res.total} 檔（新增 ${res.downloaded_count} 檔、略過已存在 ${res.skipped_count} 檔${res.failed_count ? `、失敗 ${res.failed_count} 檔` : ""}）。`,
+          "已下載至以下資料夾（回短篇頁按 Ctrl+F5 即可在聲線表選用）：",
+        ];
+        if (res.failed && res.failed.length) {
+          lines.push(`失敗檔案：${res.failed.map((f) => `${f.file}（${f.error}）`).join("、")}`);
+        }
+        showDlResult(res.failed_count === 0, lines, res.target_dir);
+        toast(`下載完成（新增 ${res.downloaded_count} 檔）`, res.failed_count === 0 ? "ok" : "bad");
+      } catch (err) {
+        showDlResult(false, [`✖ 下載失敗：${err && err.message ? err.message : err}`], "");
+      } finally {
+        galBtn.disabled = false;
+        galBtn.textContent = "批次解析並下載";
+      }
+    },
+  }, "批次解析並下載");
+
+  const directUrlIn = h("input", { type: "url", placeholder: "貼上單一音檔直鏈（.mp3 / .wav / .flac / .ogg / .m4a）", style: "min-width:300px;flex:1" });
+  const directNameIn = h("input", { type: "text", placeholder: "選填檔名（如：ws_hero.mp3）", style: "width:180px" });
+  const directBtn = h("button", {
+    type: "button", class: "sm",
+    onclick: async () => {
+      const u = directUrlIn.value.trim();
+      if (!u) return toast("請先貼上音檔直鏈 URL", "bad");
+      directBtn.disabled = true;
+      directBtn.textContent = "下載中…";
+      try {
+        const res = await FE.api("/api/settings/downloads/voice-direct", {
+          body: { url: u, filename: directNameIn.value.trim(), overwrite: galOverwriteCb.checked },
+        });
+        if (res.status) renderDownloadsStatus(res.status);
+        const msg = res.skipped
+          ? `✔ 檔案已存在（略過覆蓋，${res.size_kb} KB），位置如下：`
+          : `✔ 已下載完成（${res.file}，${res.size_kb} KB），已存放於：`;
+        showDlResult(true, [msg], res.saved_path || res.target_dir);
+        toast(res.skipped ? "檔案已存在" : `已下載：${res.file}`, "ok");
+      } catch (err) {
+        showDlResult(false, [`✖ 下載失敗：${err && err.message ? err.message : err}`], "");
+      } finally {
+        directBtn.disabled = false;
+        directBtn.textContent = "下載音檔";
+      }
+    },
+  }, "下載音檔");
+
+  const paneDownloads = h("div", { class: "stack" },
+    foldCard("音庫與模型狀態", { tone: "sys", open: true }, dlStatusBox),
+    foldCard("下載範例語音至共用音庫", { tone: "gen", open: true },
+      h("div", { class: "small muted" }, "下載完成後會自動存到上方的 works/_lab/short/voice_refs/ 資料夾，並於下方明確顯示完整路徑。"),
+      h("details", { class: "small", style: "margin:4px 0 6px;padding:6px 10px;border-radius:6px;border:1px dashed var(--line)" },
+        h("summary", { style: "cursor:pointer;font-weight:600" }, "[?] 建議的公開範例語音來源與前綴規則"),
+        h("div", { class: "muted", style: "margin-top:6px;line-height:1.55" },
+          h("div", {}, "・推薦搜尋免費可商用、免浮水印的「WaveSpeed AI Voice Gallery」（8–10 秒，非常適合 CosyVoice 3 zero-shot 鎖聲線）。"),
+          h("div", {}, "・對應前綴：繁體中文選 ws_、英文選 ws_en_、日文選 ws_ja_、自訂音檔選 custom_，下拉選單與試聽庫會自動依前綴分類。"),
+          h("div", {}, "・也可以直接把任何 3–10 秒的 .flac / .wav / .mp3 放進 works/_lab/short/voice_refs/。"))),
+      field("方式一：從公開語音庫網頁批次解析下載（JSON-LD AudioObject）",
+        h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;align-items:center" }, galUrlIn, galPrefixSel, galBtn)),
+      field("方式二：從單一音檔直鏈 URL 下載",
+        h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;align-items:center" }, directUrlIn, directNameIn, directBtn)),
+      h("label", { class: "row small", style: "align-items:center;gap:6px" },
+        galOverwriteCb,
+        "覆蓋已存在的同名檔案"),
+      dlResultBox));
+  loadDownloadsStatus();
+
+  const panes = { ai: paneAi, comfy: paneComfy, general: paneGeneral, downloads: paneDownloads };
   const tabBtns = {};
   const selectTab = (key) => {
     activeTab = key;
@@ -731,5 +879,5 @@ FE.PAGES.settings = async (ctx) => {
     h("span", { class: "small muted" }, `存到 ${st.config_path || "（沒有設定檔）"}（自動備份 .bak）`),
     h("button", { class: "primary", onclick: save }, "儲存設定"));
 
-  ctx.view(head, tabBar, paneAi, paneComfy, paneGeneral);
+  ctx.view(head, tabBar, paneAi, paneComfy, paneGeneral, paneDownloads);
 };

@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import random
+import re
 import shutil
 import time
 import zipfile
@@ -17,7 +18,7 @@ from typing import Any, Callable, Protocol
 
 from PIL import Image, ImageChops, ImageFilter
 
-from . import art_gen, minimax_workflow, scene_lab, visual_lab
+from . import art_gen, minimax_workflow, scene_lab, video_stitch, visual_lab
 from .errors import JobStopped, T2vnError
 
 SINGLE_DIR = "single"
@@ -29,7 +30,9 @@ HTML_NAME = "scene.html"
 WE_DIR = "wallpaper_engine"
 RENDER_DIR = "renders"
 RENDER_FORMATS = ("mp4", "webm", "gif", "webp")
+VIDEO_CHAIN_FORMATS = ("mp4", "webm")
 ANIM_PACK_DIR = "anim_pack"
+CHAIN_HISTORY_NAME = "chain_history.json"
 PERSON_MODEL = "anime_seg/isnetis.onnx"
 FACE_PARTS = ("eyes", "mouth")                  # 眨眼、說話：用筆刷塗區域（斜的也行），ComfyUI 局部重繪成閉眼、張嘴
 FACE_PROMPT = {"eyes": "closed eyes", "mouth": "open mouth, talking"}
@@ -236,7 +239,15 @@ def plan_loop(config: Any, work: Path, item_id: str, *, prompt_text: str = "", l
     }
 
 
-def create(config: Any, work: Path, name: str, image: bytes, *, prompt: str = "") -> dict[str, Any]:
+def create(
+    config: Any,
+    work: Path,
+    name: str,
+    image: bytes,
+    *,
+    prompt: str = "",
+    origin: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     from t2vn_cg import cg_core
     if not image:
         raise SingleError("請給一張圖")
@@ -255,8 +266,23 @@ def create(config: Any, work: Path, name: str, image: bytes, *, prompt: str = ""
     while (root(work) / item_id).exists():
         item_id, n = f"{base}_{n}", n + 1
     art_gen._write_bytes(config, folder(work, item_id) / "source.png", _png(rgb))
-    meta = {"id": item_id, "title": name or item_id, "size": [rgb.width, rgb.height], "created": int(time.time()),
-            "mask_source": "none", "prompt": (prompt or "").strip() or extracted_prompt, "options": {}}
+    meta: dict[str, Any] = {
+        "id": item_id,
+        "title": name or item_id,
+        "size": [rgb.width, rgb.height],
+        "created": int(time.time()),
+        "mask_source": "none",
+        "prompt": (prompt or "").strip() or extracted_prompt,
+        "options": {},
+    }
+    if isinstance(origin, dict) and origin:
+        clean_origin = {
+            str(k): str(v)
+            for k, v in origin.items()
+            if k in ("short_id", "scene_id", "title", "sent_at") and v not in (None, "")
+        }
+        if clean_origin:
+            meta["origin"] = clean_origin
     _save(config, work, meta)
     return load(work, item_id)
 
@@ -545,11 +571,204 @@ def options() -> dict[str, Any]:
     return scene_lab.options()
 
 
+_DUR_RE = re.compile(r"_(\d+(?:\.\d+)?)s(?:_|\.)")
+
+
+def _load_chain_history(d: Path) -> list[dict[str, Any]]:
+    path = d / ANIM_PACK_DIR / CHAIN_HISTORY_NAME
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _record_chain_history(config: Any, d: Path, entry: dict[str, Any]) -> None:
+    pack_dir = d / ANIM_PACK_DIR
+    hist = _load_chain_history(d)
+    hist.append(entry)
+    art_gen._write_json(config, pack_dir / CHAIN_HISTORY_NAME, hist[-100:])
+
+
+_ENERGY_ARCS = ("auto", "escalate", "settle", "keep")
+_PACE_UP = {"slow": "medium", "medium": "fast", "fast": "fast"}
+_PACE_DOWN = {"fast": "medium", "medium": "slow", "slow": "slow"}
+_CAM_UP = {"locked": "subtle", "subtle": "handheld", "handheld": "handheld", "intense": "intense"}
+_CAM_DOWN = {"intense": "subtle", "handheld": "subtle", "subtle": "locked", "locked": "locked"}
+_TEMPO_UP = {"slow": "medium", "medium": "fast", "fast": "fast"}
+_TEMPO_DOWN = {"fast": "medium", "medium": "slow", "slow": "slow"}
+
+
+def _is_climax_script(ms: dict[str, Any]) -> bool:
+    """判斷前一段影片是否屬於高潮／強節奏段落。"""
+    pace = str(ms.get("pace") or ms.get("motion_pace") or "medium").strip().lower()
+    cam = str(ms.get("camera_intensity") or "subtle").strip().lower()
+    return pace == "fast" or cam in ("handheld", "intense")
+
+
+def suggest_next_chain_params(
+    prev_script: dict[str, Any],
+    *,
+    energy_arc: str = "auto",
+) -> dict[str, Any]:
+    """依前一段的 motion_script 推算下一段續接建議：
+    - 氛圍／畫風／音色／BGM 風格與主體／鏡頭脈絡繼承
+    - 台詞（voice_note）若有前句則清空，避免重覆念同一句
+    - 節奏弧線（auto）：前段高潮 → 朝平緩收束；前段平緩 → 朝高潮推進
+    """
+    arc = str(energy_arc or "auto").strip().lower()
+    if arc not in _ENERGY_ARCS:
+        arc = "auto"
+
+    prev_preset = str(prev_script.get("preset") or prev_script.get("motion_preset") or "gentle_idle").strip().lower()
+    if prev_preset not in _MOTION_PRESETS:
+        prev_preset = "gentle_idle"
+    prev_pace = str(prev_script.get("pace") or prev_script.get("motion_pace") or "medium").strip().lower()
+    if prev_pace not in _MOTION_PACES:
+        prev_pace = "medium"
+    prev_cam = str(prev_script.get("camera_intensity") or "subtle").strip().lower()
+    if prev_cam not in _CAMERA_INTENSITIES:
+        prev_cam = "subtle"
+    prev_audio = str(prev_script.get("audio_mode") or "off").strip().lower()
+    if prev_audio not in ("off", "ambient", "full"):
+        prev_audio = "off"
+    prev_bgm_style = str(prev_script.get("bgm_style") or "none").strip().lower()
+    if prev_bgm_style not in _BGM_STYLES:
+        prev_bgm_style = "none"
+    prev_bgm_tempo = str(prev_script.get("bgm_tempo") or "medium").strip().lower()
+    if prev_bgm_tempo not in _BGM_TEMPOS:
+        prev_bgm_tempo = "medium"
+    prev_voice_lang = str(prev_script.get("voice_lang") or "Chinese").strip() or "Chinese"
+    prev_voice_note = str(prev_script.get("voice_note") or "").strip()
+
+    was_climax = _is_climax_script({"pace": prev_pace, "camera_intensity": prev_cam})
+    if arc == "auto":
+        applied_arc = "settle" if was_climax else "escalate"
+    else:
+        applied_arc = arc
+
+    if applied_arc == "settle":
+        next_pace = _PACE_DOWN[prev_pace]
+        next_cam = _CAM_DOWN[prev_cam]
+        next_bgm_tempo = _TEMPO_DOWN[prev_bgm_tempo] if prev_bgm_style != "none" else prev_bgm_tempo
+    elif applied_arc == "escalate":
+        next_pace = _PACE_UP[prev_pace]
+        next_cam = _CAM_UP[prev_cam]
+        next_bgm_tempo = _TEMPO_UP[prev_bgm_tempo] if prev_bgm_style != "none" else prev_bgm_tempo
+    else:
+        next_pace = prev_pace
+        next_cam = prev_cam
+        next_bgm_tempo = prev_bgm_tempo
+
+    return {
+        "motion_preset": prev_preset,
+        "motion_pace": next_pace,
+        "camera_intensity": next_cam,
+        "subject_action": str(prev_script.get("subject_action") or "").strip(),
+        "camera_note": str(prev_script.get("camera_note") or "").strip(),
+        "sound_note": str(prev_script.get("sound_note") or "").strip(),
+        "audio_mode": prev_audio,
+        "voice_lang": prev_voice_lang,
+        "voice_style": str(prev_script.get("voice_style") or "").strip(),
+        "voice_note": "",
+        "bgm_style": prev_bgm_style,
+        "bgm_tempo": next_bgm_tempo,
+        "was_climax": was_climax,
+        "energy_arc_applied": applied_arc,
+        "previous_had_dialogue": bool(prev_voice_note),
+        "previous_voice_note": prev_voice_note,
+    }
+
+
+def _find_clip_motion_script(d: Path, source_video: str) -> tuple[dict[str, Any] | None, str]:
+    """從 chain_history.json（由新到舊）尋找來源影片的 motion_script；若無則退回 anim_manifest.json。"""
+    target = str(source_video or "").strip()
+    if target:
+        for rec in reversed(_load_chain_history(d)):
+            if not isinstance(rec, dict):
+                continue
+            ms = rec.get("motion_script")
+            if not isinstance(ms, dict):
+                continue
+            if rec.get("segment_file") == target or rec.get("merged_file") == target:
+                return ms, f"chain_history:{target}"
+    manifest_path = d / ANIM_PACK_DIR / "anim_manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            ms = manifest.get("motion_script")
+            if isinstance(ms, dict):
+                return ms, "anim_manifest.json"
+        except (OSError, ValueError):
+            pass
+    return None, ""
+
+
+def get_chain_suggestion(
+    work: Path,
+    item_id: str,
+    source_video: str,
+    *,
+    energy_arc: str = "auto",
+) -> dict[str, Any]:
+    """取得指定來源影片的下一段續接建議（不啟動算圖）。"""
+    d = folder(work, item_id)
+    src_mp4 = render_file_path(work, item_id, source_video)
+    prev_ms, inherited_from = _find_clip_motion_script(d, src_mp4.name)
+    if prev_ms is None:
+        return {
+            "source_video": src_mp4.name,
+            "found": False,
+            "inherited_from": "",
+            "suggestion": None,
+        }
+    return {
+        "source_video": src_mp4.name,
+        "found": True,
+        "inherited_from": inherited_from,
+        "suggestion": suggest_next_chain_params(prev_ms, energy_arc=energy_arc),
+    }
+
+
+def _infer_duration_from_name(name: str) -> float | None:
+    m = _DUR_RE.search(name)
+    if not m:
+        return None
+    try:
+        return float(m.group(1))
+    except ValueError:
+        return None
+
+
+def _render_kind(name: str) -> str:
+    low = name.lower()
+    if low.startswith("minimax_merged_"):
+        return "merged"
+    if low.startswith("minimax_chain_"):
+        return "chain"
+    if low.startswith("minimax_"):
+        return "minimax"
+    return "render"
+
+
 def list_renders(work: Path, item_id: str) -> list[dict[str, Any]]:
     """列出單圖動態場景已輸出的影片／動圖清單（新到舊）。"""
-    rdir = folder(work, item_id) / RENDER_DIR
+    d = folder(work, item_id)
+    rdir = d / RENDER_DIR
     if not rdir.is_dir():
         return []
+    dur_map: dict[str, float] = {}
+    for rec in _load_chain_history(d):
+        if not isinstance(rec, dict):
+            continue
+        seg = rec.get("segment_file")
+        if isinstance(seg, str) and isinstance(rec.get("duration_sec"), (int, float)):
+            dur_map[seg] = round(float(rec["duration_sec"]), 2)
+        mrg = rec.get("merged_file")
+        if isinstance(mrg, str) and isinstance(rec.get("merged_duration_sec"), (int, float)):
+            dur_map[mrg] = round(float(rec["merged_duration_sec"]), 2)
     rows: list[dict[str, Any]] = []
     for p in rdir.iterdir():
         if not p.is_file():
@@ -561,9 +780,15 @@ def list_renders(work: Path, item_id: str) -> list[dict[str, Any]]:
             st = p.stat()
         except OSError:
             continue
+        dur = dur_map.get(p.name)
+        if dur is None:
+            dur = _infer_duration_from_name(p.name)
         rows.append({
             "name": p.name,
             "format": ext,
+            "kind": _render_kind(p.name),
+            "duration_sec": dur,
+            "can_chain": ext in VIDEO_CHAIN_FORMATS,
             "size_kb": max(1, round(st.st_size / 1024)),
             "mtime": round(st.st_mtime, 1),
         })
@@ -1357,6 +1582,20 @@ def generate_minimax_video(
     out_path = out_dir / out_name
     art_gen._write_bytes(config, out_path, video_bytes)
 
+    _record_chain_history(config, folder(work, item_id), {
+        "timestamp": int(time.time()),
+        "action": "generate",
+        "segment_file": out_path.name,
+        "merged_file": "",
+        "size": f"{w}x{h}",
+        "fps": int(manifest["fps"]),
+        "duration_sec": float(manifest["duration_sec"]),
+        "seed": seed_val,
+        "steps": steps_val,
+        "turbo": turbo_on,
+        "motion_script": dict(manifest.get("motion_script") or {}),
+    })
+
     return {
         "file": out_path.name,
         "format": ext.lstrip("."),
@@ -1373,4 +1612,470 @@ def generate_minimax_video(
         "ref_count": len(ref_names),
         "guide_count": len(guides_mapped),
         "prompt": use_prompt,
+    }
+
+
+def _safe_stem(name: str) -> str:
+    stem = Path(name).stem.lower()
+    cleaned = re.sub(r"[^a-z0-9_]+", "_", stem).strip("_")
+    return (cleaned or "clip")[:40]
+
+
+def _build_chain_prompt(
+    meta: dict[str, Any],
+    motion_script: dict[str, str],
+    actual_dur: float,
+    *,
+    anchor_original: bool,
+    loop_back: bool,
+    mode: str,
+) -> str:
+    motion_desc = _MOTION_PRESETS[motion_script["preset"]]
+    pace_desc = _MOTION_PACES[motion_script["pace"]]
+    cam_desc = _CAMERA_INTENSITIES[motion_script["camera_intensity"]]
+    subject_action_clean = _clean_minimax_tags(motion_script["subject_action"]) if motion_script["subject_action"] else ""
+    cam_note_clean = _clean_minimax_tags(motion_script["camera_note"]) if motion_script["camera_note"] else ""
+    sound_note_clean = motion_script["sound_note"].strip()
+    voice_text = motion_script["voice_note"].strip()
+    voice_lang_val = motion_script["voice_lang"]
+    voice_style_val = motion_script["voice_style"].strip()
+    bgm_desc = _BGM_STYLES[motion_script["bgm_style"]]
+    bgm_tempo_desc = _BGM_TEMPOS[motion_script["bgm_tempo"]]
+
+    lines: list[str] = []
+    shot1 = f"[Shot 1] At {_fmt_ts(0.0)}, continuing seamlessly from <Picture 1>, {cam_desc}."
+    if anchor_original and mode == "ref2va":
+        shot1 += " Maintain the exact character identity, face, and outfit of <Picture 2>."
+    if motion_script["preset"] == "custom" and (subject_action_clean or cam_note_clean):
+        if subject_action_clean:
+            shot1 += f" Subject action ({pace_desc}): {subject_action_clean}."
+        if cam_note_clean:
+            shot1 += f" Camera and direction: {cam_note_clean}."
+    else:
+        shot1 += f" The character performs {pace_desc} {motion_desc}."
+        if subject_action_clean:
+            shot1 += f" Subject action: {subject_action_clean}."
+        if cam_note_clean:
+            shot1 += f" Camera and direction: {cam_note_clean}."
+    if voice_text:
+        delivery = voice_style_val or "in a soft natural voice"
+        shot1 += f" (S1) says {delivery}: <d>[{voice_lang_val}] {voice_text}</d>"
+    lines.append(shot1)
+
+    if loop_back:
+        target_pic = "<Picture 2>" if (anchor_original and mode == "ref2va") else "<Picture 1>"
+        lines.append(f"At {_fmt_ts(actual_dur)}, the motion settles cleanly back toward {target_pic} for a seamless loop.")
+
+    raw_prompt = str(meta.get("prompt") or "").strip()
+    if raw_prompt:
+        clean_tags = _clean_minimax_tags(raw_prompt)
+        if clean_tags:
+            lines.append(f"visual_style_and_subject: {clean_tags}")
+
+    use_audio_mode = motion_script["audio_mode"]
+    if use_audio_mode in ("ambient", "full") or sound_note_clean or bgm_desc:
+        if sound_note_clean:
+            lines.append(f"overall_soundscape: {sound_note_clean}")
+        elif use_audio_mode == "ambient":
+            lines.append("overall_soundscape: quiet room tone with soft cloth rustle.")
+        elif use_audio_mode == "full":
+            lines.append("overall_soundscape: natural room tone, soft cloth rustle, subtle breathing.")
+        if bgm_desc:
+            lines.append(f"non_diegetic_music: {bgm_desc.capitalize()} music at {bgm_tempo_desc}.")
+        else:
+            lines.append("non_diegetic_music: N/A")
+    return "\n".join(lines) + "\n"
+
+
+def chain_minimax_video(
+    config: Any,
+    work: Path,
+    item_id: str,
+    source_video: str,
+    *,
+    duration_sec: float = 5.0,
+    fps: int = 24,
+    size: str = "auto",
+    prompt: str = "",
+    steps: int | None = None,
+    turbo: bool = True,
+    seed: int | None = None,
+    ref_image_size: str = "match",
+    tiled_vae: bool = True,
+    audio_mode: str = "off",
+    motion_preset: str = "gentle_idle",
+    motion_pace: str = "medium",
+    camera_intensity: str = "subtle",
+    motion_note: str = "",
+    subject_action: str = "",
+    camera_note: str = "",
+    sound_note: str = "",
+    voice_note: str = "",
+    voice_lang: str = "Chinese",
+    voice_style: str = "",
+    bgm_style: str = "none",
+    bgm_tempo: str = "medium",
+    anchor_original: bool = True,
+    loop_back: bool = False,
+    auto_concat: bool = True,
+    transition: str = "cut",
+    crossfade_sec: float = 0.3,
+    inherit_previous: bool = False,
+    energy_arc: str = "auto",
+    models: dict[str, Any] | None = None,
+    backend: MinimaxBackend | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """從既有影片擷取尾幀作為首幀，續接生成下一段 MiniMax H3 影片，並可自動合併成完整長片。"""
+    stop_fn = should_stop or (lambda: False)
+    meta = load(work, item_id)
+    d = folder(work, item_id)
+    src_mp4 = render_file_path(work, item_id, source_video)
+    if src_mp4.suffix.lstrip(".").lower() not in VIDEO_CHAIN_FORMATS:
+        raise SingleError("尾幀續接僅支援 MP4／WebM 影片檔：%s" % src_mp4.name)
+
+    try:
+        dur = max(2.0, min(15.0, float(duration_sec)))
+    except (TypeError, ValueError) as exc:
+        raise SingleError("秒數必須是數字") from exc
+    try:
+        fps_val = max(16, min(30, int(fps)))
+    except (TypeError, ValueError) as exc:
+        raise SingleError("FPS 必須是整數") from exc
+
+    trans = str(transition or "cut").strip().lower()
+    if trans not in video_stitch.CONCAT_MODES:
+        raise SingleError("轉場模式只支援 cut 或 crossfade：%r" % transition)
+    try:
+        fade_val = float(crossfade_sec)
+    except (TypeError, ValueError) as exc:
+        raise SingleError("轉場秒數必須是數字") from exc
+
+    pack_dir = d / ANIM_PACK_DIR
+    stem = _safe_stem(src_mp4.name)
+    start_png = pack_dir / f"chain_start_{stem}.png"
+    config.assert_writable(start_png)
+    pack_dir.mkdir(parents=True, exist_ok=True)
+
+    if on_progress:
+        on_progress(f"擷取 {src_mp4.name} 尾幀作為續接起點")
+    try:
+        video_stitch.extract_last_frame(src_mp4, start_png)
+    except video_stitch.VideoStitchError as exc:
+        raise SingleError(str(exc)) from exc
+
+    try:
+        with Image.open(start_png) as opened:
+            start_w, start_h = opened.size
+    except Exception as exc:
+        raise SingleError(f"讀取擷取尾幀失敗：{exc}") from exc
+
+    size_text = str(size or "auto").strip().lower()
+    if size_text in ("", "auto", "recommended"):
+        w, h = minimax_workflow.snap_canvas(start_w, start_h)
+    else:
+        w, h = _resolve_minimax_size(size, _minimax_canvas_size(start_w, start_h), source_size=(start_w, start_h))
+
+    total_frames = _minimax_frame_count(dur, fps_val)
+    actual_dur = round((total_frames - 1) / fps_val, 3)
+
+    turbo_on = bool(turbo)
+    if seed is None or seed == "" or int(seed) < 0:
+        seed_val = random.randint(1, 2**31 - 1)
+    else:
+        try:
+            seed_val = int(seed)
+        except (TypeError, ValueError) as exc:
+            raise SingleError("種子必須是整數") from exc
+
+    runner = backend or VendorMinimaxBackend(config.comfyui_base_url)
+
+    if on_progress:
+        on_progress("檢查 ComfyUI MiniMax H3 節點與模型")
+    try:
+        resolved_models = minimax_workflow.resolve_models(runner.object_info(), models, turbo=turbo_on)
+    except ValueError as exc:
+        raise SingleError(str(exc)) from exc
+
+    mode = str(resolved_models.get("mode") or "ref2va")
+    if steps is None or steps == "":
+        steps_val = (8 if mode == "fl2va" else 4) if turbo_on else 20
+    else:
+        try:
+            steps_val = int(steps)
+        except (TypeError, ValueError) as exc:
+            raise SingleError("步數必須是整數") from exc
+    if not 1 <= steps_val <= 100:
+        raise SingleError("步數需在 1 到 100 之間")
+
+    inherited_from = ""
+    arc_applied = "none"
+    if inherit_previous:
+        prev_ms, inherited_from = _find_clip_motion_script(d, src_mp4.name)
+        if prev_ms is not None:
+            sug = suggest_next_chain_params(prev_ms, energy_arc=energy_arc)
+            arc_applied = sug["energy_arc_applied"]
+            motion_preset = sug["motion_preset"]
+            motion_pace = sug["motion_pace"]
+            camera_intensity = sug["camera_intensity"]
+            subject_action = str(subject_action or "").strip() or sug["subject_action"]
+            camera_note = str(camera_note or "").strip() or sug["camera_note"]
+            sound_note = str(sound_note or "").strip() or sug["sound_note"]
+            audio_mode = sug["audio_mode"]
+            voice_lang = str(voice_lang or "").strip() or sug["voice_lang"]
+            voice_style = str(voice_style or "").strip() or sug["voice_style"]
+            bgm_style = sug["bgm_style"]
+            bgm_tempo = sug["bgm_tempo"]
+            if on_progress:
+                arc_lbl = {"escalate": "推進升溫", "settle": "收束平緩", "keep": "維持前段"}.get(arc_applied, arc_applied)
+                on_progress(f"已繼承 {inherited_from} 設定（節奏弧線：{arc_lbl}）")
+
+    motion_script = _build_motion_script(
+        motion_preset=motion_preset,
+        motion_pace=motion_pace,
+        camera_intensity=camera_intensity,
+        motion_note=motion_note,
+        subject_action=subject_action,
+        camera_note=camera_note,
+        sound_note=sound_note,
+        voice_note=voice_note,
+        voice_lang=voice_lang,
+        voice_style=voice_style,
+        bgm_style=bgm_style,
+        bgm_tempo=bgm_tempo,
+        audio_mode=audio_mode,
+    )
+    use_prompt = str(prompt or "").strip() or _build_chain_prompt(
+        meta,
+        motion_script,
+        actual_dur,
+        anchor_original=bool(anchor_original),
+        loop_back=bool(loop_back),
+        mode=mode,
+    ).strip()
+
+    if on_progress:
+        on_progress(f"上傳續接尾幀（{w}×{h} · {mode} 模式）")
+    start_fitted = _fit_reference_png(start_png.read_bytes(), (w, h))
+    start_uploaded = runner.upload(start_fitted, f"{item_id}_{w}x{h}_{start_png.name}")
+
+    orig_uploaded = ""
+    src_img_path = d / "source.png"
+    if (anchor_original or loop_back) and src_img_path.is_file():
+        orig_fitted = _fit_reference_png(src_img_path.read_bytes(), (w, h))
+        orig_uploaded = runner.upload(orig_fitted, f"{item_id}_{w}x{h}_source_anchor.png")
+
+    ref_names = [start_uploaded]
+    if anchor_original and orig_uploaded:
+        ref_names.append(orig_uploaded)
+
+    guides_mapped: list[dict[str, Any]] = [{"image": start_uploaded, "frame_idx": 0}]
+    if loop_back:
+        guides_mapped.append({"image": orig_uploaded or start_uploaded, "frame_idx": -1})
+
+    try:
+        wf = minimax_workflow.build_ref2va_workflow(
+            prompt=use_prompt,
+            ref_images=ref_names,
+            guides=guides_mapped,
+            width=w,
+            height=h,
+            total_frames=total_frames,
+            fps=fps_val,
+            seed=seed_val,
+            steps=steps_val,
+            ref_image_size=str(ref_image_size or "match"),
+            models=resolved_models,
+            turbo=turbo_on,
+            tiled_vae=bool(tiled_vae),
+            audio_mode=motion_script["audio_mode"],
+            filename_prefix=f"video/t2vn_{item_id}_chain",
+        )
+    except ValueError as exc:
+        raise SingleError(str(exc)) from exc
+
+    art_gen._write_json(config, pack_dir / "minimax_chain_last_api.json", wf)
+
+    if on_progress:
+        on_progress(f"ComfyUI 續接算圖中（{w}×{h} · {total_frames} 幀 · {steps_val} 步）")
+    outputs = runner.run_video(wf, stop_fn)
+    if not outputs:
+        raise SingleError("ComfyUI 沒有回傳續接影片資料")
+
+    ext, video_bytes = outputs[0]
+    if ext not in (".mp4", ".webm"):
+        ext = ".mp4"
+    out_dir = d / RENDER_DIR
+    sec_tag = int(round(actual_dur))
+    seg_name = f"minimax_chain_{sec_tag}s_{w}x{h}_{seed_val % 100000:05d}{ext}"
+    seg_path = out_dir / seg_name
+    art_gen._write_bytes(config, seg_path, video_bytes)
+
+    merged_name = ""
+    merged_dur: float | None = None
+    concat_info: dict[str, Any] | None = None
+    if auto_concat:
+        if on_progress:
+            on_progress(f"自動合併影片（{trans}）")
+        src_dur_est = _infer_duration_from_name(src_mp4.name) or 5.0
+        est_total = max(1, int(round(src_dur_est + actual_dur - (fade_val if trans == "crossfade" else 0.0))))
+        ts = int(time.time())
+        merged_name = f"minimax_merged_{est_total}s_{w}x{h}_{ts}.mp4"
+        merged_path = out_dir / merged_name
+        config.assert_writable(merged_path)
+        try:
+            concat_info = video_stitch.concat_videos(
+                [src_mp4, seg_path],
+                merged_path,
+                mode=trans,
+                crossfade_sec=fade_val,
+                target_size=(w, h),
+                fps=fps_val,
+            )
+        except video_stitch.VideoStitchError as exc:
+            raise SingleError(f"續接片段已產出（{seg_name}），但自動合併失敗：{exc}") from exc
+        merged_dur = concat_info.get("duration_sec") or round(src_dur_est + actual_dur, 2)
+
+    history_entry = {
+        "timestamp": int(time.time()),
+        "action": "chain",
+        "source_video": src_mp4.name,
+        "start_frame": start_png.name,
+        "segment_file": seg_name,
+        "merged_file": merged_name,
+        "anchor_original": bool(anchor_original),
+        "loop_back": bool(loop_back),
+        "auto_concat": bool(auto_concat),
+        "transition": trans,
+        "crossfade_sec": fade_val if trans == "crossfade" else 0.0,
+        "size": f"{w}x{h}",
+        "fps": fps_val,
+        "duration_sec": actual_dur,
+        "merged_duration_sec": merged_dur,
+        "seed": seed_val,
+        "steps": steps_val,
+        "turbo": turbo_on,
+        "inherited_from": inherited_from,
+        "energy_arc_applied": arc_applied,
+        "motion_script": dict(motion_script),
+    }
+    _record_chain_history(config, d, history_entry)
+
+    final_path = (out_dir / merged_name) if merged_name else seg_path
+    return {
+        "file": final_path.name,
+        "segment_file": seg_name,
+        "merged_file": merged_name,
+        "source_video": src_mp4.name,
+        "start_frame": start_png.name,
+        "format": final_path.suffix.lstrip("."),
+        "size_kb": max(1, round(final_path.stat().st_size / 1024)),
+        "width": w,
+        "height": h,
+        "total_frames": total_frames,
+        "fps": fps_val,
+        "duration_sec": actual_dur,
+        "merged_duration_sec": merged_dur,
+        "seed": seed_val,
+        "steps": steps_val,
+        "turbo": turbo_on,
+        "anchor_original": bool(anchor_original),
+        "loop_back": bool(loop_back),
+        "inherited_from": inherited_from,
+        "energy_arc_applied": arc_applied,
+        "motion_script": dict(motion_script),
+        "auto_concat": bool(auto_concat),
+        "transition": trans,
+        "models": resolved_models,
+        "ref_count": len(ref_names),
+        "guide_count": len(guides_mapped),
+        "prompt": use_prompt,
+        "concat_info": concat_info,
+    }
+
+
+def concat_renders(
+    config: Any,
+    work: Path,
+    item_id: str,
+    files: list[str],
+    *,
+    transition: str = "cut",
+    crossfade_sec: float = 0.3,
+    fps: int = 24,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """手動選擇 renders/ 內多段 MP4／WebM 合併為單一完整 MP4。"""
+    load(work, item_id)
+    d = folder(work, item_id)
+    if not isinstance(files, list) or len(files) < 2:
+        raise SingleError("請至少勾選 2 段影片才能合併")
+
+    clip_paths: list[Path] = []
+    for name in files:
+        p = render_file_path(work, item_id, str(name))
+        if p.suffix.lstrip(".").lower() not in VIDEO_CHAIN_FORMATS:
+            raise SingleError("僅支援合併 MP4／WebM 影片：%s" % p.name)
+        clip_paths.append(p)
+
+    trans = str(transition or "cut").strip().lower()
+    if trans not in video_stitch.CONCAT_MODES:
+        raise SingleError("轉場模式只支援 cut 或 crossfade：%r" % transition)
+    try:
+        fade_val = float(crossfade_sec)
+    except (TypeError, ValueError) as exc:
+        raise SingleError("轉場秒數必須是數字") from exc
+    try:
+        fps_val = max(16, min(60, int(fps)))
+    except (TypeError, ValueError) as exc:
+        raise SingleError("FPS 必須是整數") from exc
+
+    est_total = sum((_infer_duration_from_name(p.name) or 5.0) for p in clip_paths)
+    if trans == "crossfade":
+        est_total = max(1.0, est_total - fade_val * (len(clip_paths) - 1))
+    ts = int(time.time())
+    out_dir = d / RENDER_DIR
+    out_name = f"minimax_merged_{int(round(est_total))}s_{len(clip_paths)}clips_{ts}.mp4"
+    out_path = out_dir / out_name
+    config.assert_writable(out_path)
+
+    if on_progress:
+        on_progress(f"合併 {len(clip_paths)} 段影片（{trans}）")
+    try:
+        info = video_stitch.concat_videos(
+            clip_paths,
+            out_path,
+            mode=trans,
+            crossfade_sec=fade_val,
+            target_size=None,
+            fps=fps_val,
+        )
+    except video_stitch.VideoStitchError as exc:
+        raise SingleError(str(exc)) from exc
+
+    _record_chain_history(config, d, {
+        "timestamp": ts,
+        "action": "concat",
+        "sources": [p.name for p in clip_paths],
+        "merged_file": out_path.name,
+        "transition": trans,
+        "crossfade_sec": fade_val if trans == "crossfade" else 0.0,
+        "size": f"{info.get('width', 0)}x{info.get('height', 0)}",
+        "fps": fps_val,
+        "merged_duration_sec": info.get("duration_sec") or round(est_total, 2),
+    })
+
+    return {
+        "file": out_path.name,
+        "format": "mp4",
+        "sources": [p.name for p in clip_paths],
+        "clip_count": len(clip_paths),
+        "transition": trans,
+        "crossfade_sec": info.get("crossfade_sec", 0.0),
+        "width": info.get("width", 0),
+        "height": info.get("height", 0),
+        "fps": fps_val,
+        "duration_sec": info.get("duration_sec") or round(est_total, 2),
+        "size_kb": info.get("size_kb", 1),
     }

@@ -374,3 +374,79 @@ def test_motion_script_and_audio_mode(tmp_path: Path):
     assert "(S1) says in a soft gentle whisper: <d>[Chinese] 不要動喔。</d>" in p
     assert "overall_soundscape: gentle cloth rustle, quiet indoor room tone" in p
     assert "non_diegetic_music: Instrumental jazz music at slow tempo." in p
+
+
+def test_suggest_next_chain_params_and_history(tmp_path: Path):
+    # 前段高潮（fast + intense）→ auto 應朝平緩收束，清空台詞但保留語言與語氣，環境音與 BGM 風格繼承
+    climax = {
+        "preset": "forward_back",
+        "pace": "fast",
+        "camera_intensity": "intense",
+        "subject_action": "leans forward laughing",
+        "camera_note": "Push In quickly",
+        "sound_note": "rain pattering on window",
+        "voice_note": "快點過來！",
+        "voice_lang": "Chinese",
+        "voice_style": "excitedly",
+        "bgm_style": "piano",
+        "bgm_tempo": "fast",
+        "audio_mode": "full",
+    }
+    sug_settle = single_scene.suggest_next_chain_params(climax, energy_arc="auto")
+    assert sug_settle["was_climax"] is True
+    assert sug_settle["energy_arc_applied"] == "settle"
+    assert sug_settle["motion_pace"] == "medium"
+    assert sug_settle["camera_intensity"] == "subtle"
+    assert sug_settle["bgm_tempo"] == "medium"
+    assert sug_settle["bgm_style"] == "piano"
+    assert sug_settle["sound_note"] == "rain pattering on window"
+    assert sug_settle["audio_mode"] == "full"
+    assert sug_settle["voice_lang"] == "Chinese"
+    assert sug_settle["voice_style"] == "excitedly"
+    assert sug_settle["voice_note"] == ""
+    assert sug_settle["previous_had_dialogue"] is True
+
+    # 前段平緩（slow + locked）→ auto 應朝高潮推進
+    calm = {
+        "preset": "gentle_idle",
+        "pace": "slow",
+        "camera_intensity": "locked",
+        "sound_note": "quiet room tone",
+        "bgm_style": "jazz",
+        "bgm_tempo": "slow",
+        "audio_mode": "ambient",
+    }
+    sug_up = single_scene.suggest_next_chain_params(calm, energy_arc="auto")
+    assert sug_up["was_climax"] is False
+    assert sug_up["energy_arc_applied"] == "escalate"
+    assert sug_up["motion_pace"] == "medium"
+    assert sug_up["camera_intensity"] == "subtle"
+    assert sug_up["bgm_tempo"] == "medium"
+    assert sug_up["previous_had_dialogue"] is False
+
+    # keep 模式維持原強度與速度
+    sug_keep = single_scene.suggest_next_chain_params(climax, energy_arc="keep")
+    assert sug_keep["energy_arc_applied"] == "keep"
+    assert sug_keep["motion_pace"] == "fast"
+    assert sug_keep["camera_intensity"] == "intense"
+    assert sug_keep["bgm_tempo"] == "fast"
+
+    # get_chain_suggestion 應能從 chain_history.json 讀回對應片段的 motion_script
+    cfg = _make_config(tmp_path)
+    work = cfg.works_dir / "_lab"
+    item = single_scene.create(cfg, work, "chain_sug", _png_bytes((320, 240), (10, 20, 30), "RGB"))
+    item_id = item["id"]
+    d = single_scene.folder(work, item_id)
+    rdir = d / single_scene.RENDER_DIR
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "minimax_5s_320x240_turbo_00001.mp4").write_bytes(b"fake")
+    single_scene._record_chain_history(cfg, d, {
+        "action": "generate",
+        "segment_file": "minimax_5s_320x240_turbo_00001.mp4",
+        "motion_script": climax,
+    })
+    res = single_scene.get_chain_suggestion(work, item_id, "minimax_5s_320x240_turbo_00001.mp4", energy_arc="auto")
+    assert res["found"] is True
+    assert res["inherited_from"] == "chain_history:minimax_5s_320x240_turbo_00001.mp4"
+    assert res["suggestion"]["energy_arc_applied"] == "settle"
+    assert res["suggestion"]["voice_note"] == ""

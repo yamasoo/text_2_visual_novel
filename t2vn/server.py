@@ -311,6 +311,45 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
         url = _checked_comfy_url(ctx.config, (body or {}).get("base_url") or ctx.config.comfyui_base_url)
         return art_gen.VendorBackend(url).models()
 
+    @app.get("/api/settings/downloads")
+    def settings_downloads_status():
+        """設定頁「模型／語音下載」：回傳共用參考音庫路徑、已安裝數量與 CosyVoice 3 模型狀態。"""
+        from . import voice_packs
+
+        return voice_packs.status(ctx.config.works_dir)
+
+    @app.post("/api/settings/downloads/voice-direct")
+    async def settings_download_voice_direct(request: Request):
+        """從單一音檔 URL 下載至共用參考音庫，回傳實際儲存路徑。"""
+        from . import voice_packs
+
+        body = await request.json()
+        url = str((body or {}).get("url") or "").strip()
+        filename = str((body or {}).get("filename") or "").strip()
+        overwrite = bool((body or {}).get("overwrite"))
+        try:
+            res = voice_packs.download_direct(url, ctx.config.works_dir, filename=filename, overwrite=overwrite)
+            res["status"] = voice_packs.status(ctx.config.works_dir)
+            return res
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise StudioError(str(exc)) from exc
+
+    @app.post("/api/settings/downloads/voice-gallery")
+    async def settings_download_voice_gallery(request: Request):
+        """從公開語音庫網頁 URL 解析 AudioObject 並批次下載至共用參考音庫。"""
+        from . import voice_packs
+
+        body = await request.json()
+        gallery_url = str((body or {}).get("gallery_url") or "").strip()
+        prefix = str((body or {}).get("prefix") or "ws_").strip()
+        overwrite = bool((body or {}).get("overwrite"))
+        try:
+            res = voice_packs.download_from_gallery_url(gallery_url, ctx.config.works_dir, prefix=prefix, overwrite=overwrite)
+            res["status"] = voice_packs.status(ctx.config.works_dir)
+            return res
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise StudioError(str(exc)) from exc
+
     @app.get("/api/tags/suggest")
     def tags_suggest(q: str = "", limit: int = 15, mode: str = "all"):
         """繪圖 Prompt 即時標籤補全（Danbooru CSV ＋ 中文反查）。"""
@@ -1354,6 +1393,128 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
 
         return jobs.start(LAB_ID, "minimax", [], "ComfyUI MiniMax H3", run, save_record(work, config_now)).summary()
 
+    @app.get("/api/lab/single/{item_id}/minimax/chain-suggest")
+    def single_minimax_chain_suggest(item_id: str, source_video: str = "", energy_arc: str = "auto"):
+        work = lab_work(LAB_ID)
+        single_scene.load(work, item_id)
+        if not str(source_video or "").strip():
+            raise single_scene.SingleError("請指定要續接的來源影片（source_video）")
+        return single_scene.get_chain_suggestion(work, item_id, source_video, energy_arc=energy_arc)
+
+    @app.post("/api/lab/single/{item_id}/minimax/chain")
+    async def single_minimax_chain(item_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        single_scene.load(work, item_id)
+        source_video = str(body.get("source_video") or "").strip()
+        if not source_video:
+            raise single_scene.SingleError("請指定要續接的來源影片（source_video）")
+        single_scene.render_file_path(work, item_id, source_video)
+        duration_sec = float(body.get("duration_sec") or 5.0)
+        fps = int(body.get("fps") or 24)
+        size = str(body.get("size") or "auto")
+        prompt = str(body.get("prompt") or "")
+        turbo = bool(body.get("turbo", True))
+        raw_steps = body.get("steps")
+        steps = int(raw_steps) if raw_steps not in (None, "") else None
+        raw_seed = body.get("seed")
+        seed = int(raw_seed) if raw_seed not in (None, "") else None
+        ref_image_size = str(body.get("ref_image_size") or "match")
+        tiled_vae = bool(body.get("tiled_vae", True))
+        audio_mode = str(body.get("audio_mode") or "off")
+        motion_preset = str(body.get("motion_preset") or "gentle_idle")
+        motion_pace = str(body.get("motion_pace") or "medium")
+        camera_intensity = str(body.get("camera_intensity") or "subtle")
+        motion_note = str(body.get("motion_note") or "")
+        subject_action = str(body.get("subject_action") or "")
+        camera_note = str(body.get("camera_note") or "")
+        sound_note = str(body.get("sound_note") or "")
+        voice_note = str(body.get("voice_note") or "")
+        voice_lang = str(body.get("voice_lang") or "Chinese")
+        voice_style = str(body.get("voice_style") or "")
+        bgm_style = str(body.get("bgm_style") or "none")
+        bgm_tempo = str(body.get("bgm_tempo") or "medium")
+        anchor_original = bool(body.get("anchor_original", True))
+        loop_back = bool(body.get("loop_back", False))
+        auto_concat = bool(body.get("auto_concat", True))
+        transition = str(body.get("transition") or "cut")
+        crossfade_sec = float(body.get("crossfade_sec") if body.get("crossfade_sec") not in (None, "") else 0.3)
+        inherit_previous = bool(body.get("inherit_previous", False))
+        energy_arc = str(body.get("energy_arc") or "auto")
+        models = body.get("models") if isinstance(body.get("models"), dict) else None
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="starting", asset=f"{item_id}:minimax_chain", index=1, total=1, event="start")
+            return single_scene.chain_minimax_video(
+                config_now,
+                work,
+                item_id,
+                source_video,
+                duration_sec=duration_sec,
+                fps=fps,
+                size=size,
+                prompt=prompt,
+                steps=steps,
+                turbo=turbo,
+                seed=seed,
+                ref_image_size=ref_image_size,
+                tiled_vae=tiled_vae,
+                audio_mode=audio_mode,
+                motion_preset=motion_preset,
+                motion_pace=motion_pace,
+                camera_intensity=camera_intensity,
+                motion_note=motion_note,
+                subject_action=subject_action,
+                camera_note=camera_note,
+                sound_note=sound_note,
+                voice_note=voice_note,
+                voice_lang=voice_lang,
+                voice_style=voice_style,
+                bgm_style=bgm_style,
+                bgm_tempo=bgm_tempo,
+                anchor_original=anchor_original,
+                loop_back=loop_back,
+                auto_concat=auto_concat,
+                transition=transition,
+                crossfade_sec=crossfade_sec,
+                inherit_previous=inherit_previous,
+                energy_arc=energy_arc,
+                models=models,
+                should_stop=lambda: j.stop_requested,
+                on_progress=lambda msg: jobs.update(j, phase="streaming", note=msg),
+            )
+
+        return jobs.start(LAB_ID, "minimax_chain", [], "ComfyUI MiniMax H3 尾幀續接", run, save_record(work, config_now)).summary()
+
+    @app.post("/api/lab/single/{item_id}/videos/concat")
+    async def single_videos_concat(item_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        single_scene.load(work, item_id)
+        files = body.get("files")
+        if not isinstance(files, list) or len(files) < 2:
+            raise single_scene.SingleError("請至少勾選 2 段影片才能合併")
+        for f in files:
+            single_scene.render_file_path(work, item_id, str(f))
+        transition = str(body.get("transition") or "cut")
+        crossfade_sec = float(body.get("crossfade_sec") if body.get("crossfade_sec") not in (None, "") else 0.3)
+        fps = int(body.get("fps") or 24)
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="starting", asset=f"{item_id}:videos_concat", index=1, total=1, event="start")
+            return single_scene.concat_renders(
+                config_now,
+                work,
+                item_id,
+                [str(f) for f in files],
+                transition=transition,
+                crossfade_sec=crossfade_sec,
+                fps=fps,
+                on_progress=lambda msg: jobs.update(j, phase="streaming", note=msg),
+            )
+
+        return jobs.start(LAB_ID, "videos_concat", [], "ffmpeg 影片合併", run, save_record(work, config_now)).summary()
+
     @app.get("/api/runtime/status")
     def runtime_status(force: bool = False):
         return runtime_probe.status(ctx.config, force=force)
@@ -1645,7 +1806,17 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
 
     @app.get("/api/lab/short/{short_id}")
     def short_get(short_id: str):
-        return short_lab.load(lab_work(LAB_ID), short_id)
+        work = lab_work(LAB_ID)
+        meta = short_lab.load(work, short_id)
+        meta["videos"] = short_lab.list_videos(work, short_id)
+        folder = short_lab.short_dir(work, short_id)
+        plan = meta.get("plan")
+        if isinstance(plan, dict):
+            for sc in plan.get("scenes") or []:
+                if isinstance(sc, dict) and sc.get("id"):
+                    sc["has_image"] = (folder / f"scene_{sc['id']}.png").is_file()
+                    sc["negative_prompt"] = short_lab.compose_scene_negative(sc)
+        return meta
 
     @app.post("/api/lab/short/{short_id}/plan")
     async def short_plan(short_id: str, request: Request):
@@ -1701,6 +1872,80 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
     def short_to_avg(short_id: str, scene_id: str):
         return short_lab.send_scene_to_avg(ctx.config, lab_work(LAB_ID), short_id, scene_id)
 
+    @app.post("/api/lab/short/{short_id}/scene/{scene_id}/image/upload")
+    async def short_scene_image_upload(short_id: str, scene_id: str, request: Request):
+        raw_ctype = request.headers.get("content-type") or ""
+        ctype = raw_ctype.lower()
+        filename = ""
+        if ctype.startswith("multipart/form-data"):
+            from email import policy as email_policy
+            from email.parser import BytesParser
+
+            raw_body = await request.body()
+            msg = BytesParser(policy=email_policy.default).parsebytes(
+                f"Content-Type: {raw_ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1") + raw_body
+            )
+            data = b""
+            if msg.is_multipart():
+                for part in msg.iter_parts():
+                    fname = part.get_filename()
+                    field = part.get_param("name", header="content-disposition")
+                    if fname or field in ("file", "image"):
+                        filename = str(fname or "")
+                        data = part.get_payload(decode=True) or b""
+                        break
+            if not data:
+                raise short_lab.ShortError("未收到上傳的圖片檔案")
+        else:
+            body = await request.json()
+            filename = str(body.get("filename") or "")
+            raw = str(body.get("image_b64") or body.get("data_b64") or "")
+            if not raw:
+                raise short_lab.ShortError("沒有圖片資料")
+            if "," in raw:
+                raw = raw.split(",", 1)[1]
+            try:
+                data = base64.b64decode(raw, validate=False)
+            except ValueError as exc:
+                raise short_lab.ShortError("圖片資料不是合法的 base64") from exc
+        return short_lab.replace_scene_image(ctx.config, lab_work(LAB_ID), short_id, scene_id, data, filename=filename)
+
+    @app.post("/api/lab/short/{short_id}/scene/{scene_id}/send-single")
+    def short_scene_send_single(short_id: str, scene_id: str):
+        return short_lab.send_scene_to_single(ctx.config, lab_work(LAB_ID), short_id, scene_id)
+
+    @app.post("/api/lab/single/{item_id}/push-to-short")
+    async def single_push_to_short(item_id: str, request: Request):
+        try:
+            body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        except ValueError:
+            body = {}
+        work = lab_work(LAB_ID)
+        meta = single_scene.load(work, item_id)
+        origin = meta.get("origin")
+        if not isinstance(origin, dict) or not origin.get("short_id") or not origin.get("scene_id"):
+            raise single_scene.SingleError("此單張動態專案沒有來源短篇資訊（origin），無法回填")
+        clip = str((body or {}).get("clip") or "").strip()
+        if clip:
+            mp4_path = single_scene.render_file_path(work, item_id, clip)
+        else:
+            renders = meta.get("renders") or []
+            chosen = next((r for r in renders if r.get("format") == "mp4"), None) or next(
+                (r for r in renders if r.get("format") in single_scene.VIDEO_CHAIN_FORMATS), None
+            )
+            if not chosen:
+                raise single_scene.SingleError("尚未產出可回填的 MP4 影片，請先在 ④ 產出影片")
+            mp4_path = single_scene.render_file_path(work, item_id, str(chosen["name"]))
+        return short_lab.import_scene_video_from_single(
+            ctx.config,
+            work,
+            str(origin["short_id"]),
+            str(origin["scene_id"]),
+            mp4_path,
+            single_id=item_id,
+            clip_name=mp4_path.name,
+        )
+
     @app.post("/api/lab/short/{short_id}/detect-parts")
     async def short_detect_parts(short_id: str, request: Request):
         body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
@@ -1751,6 +1996,342 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
             ctx.config, lab_work(LAB_ID), short_id,
             project_dir=str((body or {}).get("project") or "").strip() or None,
         )
+
+    @app.post("/api/lab/short/{short_id}/scene/{scene_id}/video-config")
+    async def short_scene_video_config(short_id: str, scene_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        return short_lab.save_scene_video_config(ctx.config, lab_work(LAB_ID), short_id, scene_id, body or {})
+
+    @app.get("/api/lab/short/{short_id}/scene/{scene_id}/video-suggest")
+    def short_scene_video_suggest(short_id: str, scene_id: str):
+        meta = short_lab.load(lab_work(LAB_ID), short_id)
+        plan = meta.get("plan") or {}
+        sc = next((x for x in plan.get("scenes") or [] if x["id"] == scene_id), None)
+        if sc is None:
+            raise short_lab.ShortError("找不到幕次：%s" % scene_id)
+        return {"scene_id": scene_id, "suggestion": short_lab.suggest_scene_motion(sc)}
+
+    @app.post("/api/lab/short/{short_id}/scene/{scene_id}/video-extend")
+    async def short_scene_video_extend(short_id: str, scene_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        short_lab.load(work, short_id)
+        mode = str(body.get("mode") or "pingpong").strip().lower()
+        raw_target = body.get("target_sec")
+        target_sec = float(raw_target) if raw_target not in (None, "") else None
+        raw_pad = body.get("pad_sec")
+        pad_sec = float(raw_pad) if raw_pad not in (None, "") else 0.5
+        voice_wav = str(body.get("voice_wav") or "").strip() or None
+        reuse_voice = bool(body.get("reuse_voice"))
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="starting", asset=f"{short_id}:{scene_id}:extend", index=1, total=1, event="start")
+            return short_lab.extend_scene_video(
+                config_now,
+                work,
+                short_id,
+                scene_id,
+                mode=mode,
+                target_sec=target_sec,
+                voice_wav=voice_wav,
+                pad_sec=pad_sec,
+                reuse_voice=reuse_voice,
+                on_progress=lambda msg: jobs.update(j, phase="streaming", note=msg),
+            )
+
+        return jobs.start(LAB_ID, "short_video_extend", [], f"延展 {scene_id} 影片（{mode}）", run, save_record(work, config_now)).summary()
+
+    @app.get("/api/lab/short/tts-models")
+    def short_tts_models():
+        return {"models": sherpa_tts.list_models(), "default": sherpa_tts.DEFAULT_MODEL_DIR.name}
+
+    @app.post("/api/lab/short/{short_id}/scene/{scene_id}/video-tts-extend")
+    async def short_scene_video_tts_extend(short_id: str, scene_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        short_lab.load(work, short_id)
+        engine = str(body.get("engine") or "cosyvoice3").strip().lower()
+        mode = str(body.get("mode") or "pingpong").strip().lower()
+        speaker_id = int(body.get("speaker_id") or 0)
+        speed = float(body.get("speed") if body.get("speed") not in (None, "") else 1.0)
+        raw_model = str(body.get("model") or "").strip()
+        model_dir = (sherpa_tts.MODELS_ROOT / raw_model) if raw_model else None
+        raw_pad = body.get("pad_sec")
+        pad_sec = float(raw_pad) if raw_pad not in (None, "") else 0.5
+        raw_gap = body.get("gap_sec")
+        gap_sec = float(raw_gap) if raw_gap not in (None, "") else 0.35
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="starting", asset=f"{short_id}:{scene_id}:tts_extend", index=1, total=1, event="start")
+            return short_lab.generate_scene_tts_and_extend(
+                config_now,
+                work,
+                short_id,
+                scene_id,
+                engine=engine,
+                speaker_id=speaker_id,
+                speed=speed,
+                model_dir=model_dir,
+                mode=mode,
+                pad_sec=pad_sec,
+                gap_sec=gap_sec,
+                should_stop=lambda: j.stop_requested,
+                on_progress=lambda msg: jobs.update(j, phase="streaming", note=msg),
+            )
+
+        return jobs.start(LAB_ID, "short_tts_extend", [], f"生成 {scene_id} 語音並延展混音（{engine}）", run, save_record(work, config_now)).summary()
+
+    @app.post("/api/lab/short/{short_id}/videos/tts-extend-all")
+    async def short_videos_tts_extend_all(short_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        short_lab.load(work, short_id)
+        engine = str(body.get("engine") or "cosyvoice3").strip().lower()
+        mode = str(body.get("mode") or "pingpong").strip().lower()
+        speed = float(body.get("speed") if body.get("speed") not in (None, "") else 1.0)
+        pad_sec = float(body.get("pad_sec") if body.get("pad_sec") not in (None, "") else 0.5)
+        gap_sec = float(body.get("gap_sec") if body.get("gap_sec") not in (None, "") else 0.35)
+        force = bool(body.get("force"))
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="starting", asset=f"{short_id}:tts_extend_all", index=1, total=1, event="start")
+            return short_lab.generate_all_scenes_tts_and_extend(
+                config_now,
+                work,
+                short_id,
+                engine=engine,
+                speed=speed,
+                mode=mode,
+                pad_sec=pad_sec,
+                gap_sec=gap_sec,
+                force=force,
+                should_stop=lambda: j.stop_requested,
+                on_progress=lambda msg: jobs.update(j, phase="streaming", note=msg),
+            )
+
+        return jobs.start(LAB_ID, "short_tts_extend_all", [], f"一鍵全篇語音生成（{engine}）", run, save_record(work, config_now)).summary()
+
+    @app.get("/api/lab/short/{short_id}/scene/{scene_id}/voice-lines")
+    def short_scene_voice_lines(short_id: str, scene_id: str):
+        return short_lab.list_scene_voice_lines(lab_work(LAB_ID), short_id, scene_id)
+
+    @app.get("/api/lab/short/{short_id}/scene/{scene_id}/voice-line/file")
+    def short_scene_voice_line_file(short_id: str, scene_id: str, index: int):
+        work = lab_work(LAB_ID)
+        target = short_lab.short_dir(work, short_id) / short_lab.VIDEOS_DIR / "lines" / f"scene_{scene_id}_{int(index):02d}.wav"
+        if not target.is_file():
+            raise StudioError(f"找不到第 {index} 句快取音檔")
+        return FileResponse(target, media_type="audio/wav")
+
+    @app.post("/api/lab/short/{short_id}/scene/{scene_id}/voice-line/regenerate")
+    async def short_scene_voice_line_regen(short_id: str, scene_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        short_lab.load(work, short_id)
+        line_index = int(body.get("index") or 0)
+        mode = str(body.get("mode") or "pingpong").strip().lower()
+        speed = float(body["speed"]) if body.get("speed") not in (None, "") else None
+        pad_sec = float(body.get("pad_sec") if body.get("pad_sec") not in (None, "") else 0.5)
+        gap_sec = float(body.get("gap_sec") if body.get("gap_sec") not in (None, "") else 0.35)
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="starting", asset=f"{short_id}:{scene_id}:line_{line_index}", index=1, total=1, event="start")
+            return short_lab.regenerate_scene_voice_line(
+                config_now,
+                work,
+                short_id,
+                scene_id,
+                line_index,
+                mode=mode,
+                pad_sec=pad_sec,
+                gap_sec=gap_sec,
+                speed=speed,
+                should_stop=lambda: j.stop_requested,
+                on_progress=lambda msg: jobs.update(j, phase="streaming", note=msg),
+            )
+
+        return jobs.start(LAB_ID, "short_tts_line_regen", [], f"重算 {scene_id} 第 {line_index} 句語音", run, save_record(work, config_now)).summary()
+
+    @app.get("/api/lab/short/{short_id}/voice-refs")
+    def short_voice_refs_list(short_id: str):
+        return {"items": short_lab.list_voice_refs(lab_work(LAB_ID), short_id)}
+
+    @app.get("/api/lab/short/{short_id}/voice-roster")
+    def short_voice_roster(short_id: str):
+        return short_lab.build_voice_roster(lab_work(LAB_ID), short_id)
+
+    @app.post("/api/lab/short/{short_id}/voice-cast")
+    async def short_voice_cast_save(short_id: str, request: Request):
+        body = await request.json()
+        return short_lab.save_voice_cast(
+            ctx.config, lab_work(LAB_ID), short_id, body.get("cast") or body.get("voice_cast") or {},
+        )
+
+    @app.get("/api/lab/short/{short_id}/voice-ref/file")
+    def short_voice_ref_file(short_id: str, name: str):
+        fp = short_lab.voice_ref_file_path(lab_work(LAB_ID), short_id, name)
+        media = {".wav": "audio/wav", ".ogg": "audio/ogg", ".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4"}.get(fp.suffix.lower(), "application/octet-stream")
+        return FileResponse(fp, media_type=media)
+
+    @app.post("/api/lab/short/{short_id}/voice-ref/upload")
+    async def short_voice_ref_upload(short_id: str, request: Request):
+        body = await request.json()
+        raw_b64 = str(body.get("data_b64") or "")
+        if "," in raw_b64:
+            raw_b64 = raw_b64.split(",", 1)[1]
+        data = base64.b64decode(raw_b64)
+        return short_lab.save_voice_ref(
+            ctx.config, lab_work(LAB_ID), short_id,
+            speaker=str(body.get("speaker") or ""),
+            filename=str(body.get("filename") or "ref.flac"),
+            data=data,
+            shared=bool(body.get("shared", True)),
+        )
+
+    @app.post("/api/lab/short/{short_id}/voice-ref/sherpa-sample")
+    async def short_voice_ref_sherpa_sample(short_id: str, request: Request):
+        """比照 VN 試聽功能：用本機 Sherpa-TTS (0 VRAM) 即時生成範例 .wav 供試聽，選擇性直接存進共用參考音庫。"""
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        text = str(body.get("text") or "").strip()
+        if not text:
+            raise StudioError("請輸入試聽文字")
+        try:
+            speaker_id = max(0, int(body.get("speaker_id") or 0))
+            speed = max(0.5, min(2.0, float(body.get("speed") if body.get("speed") not in (None, "") else 1.0)))
+            raw_model = str(body.get("model") or "").strip()
+            model_dir = (sherpa_tts.MODELS_ROOT / raw_model) if raw_model else None
+            wav = sherpa_tts.SherpaTts(model_dir).wav_bytes(text, speaker_id=speaker_id, speed=speed)
+        except (TypeError, ValueError, sherpa_tts.SherpaTtsError) as exc:
+            raise StudioError(f"Sherpa 範例語音失敗：{exc}") from exc
+        resp: dict[str, Any] = {
+            "audio": "data:audio/wav;base64," + base64.b64encode(wav).decode("ascii"),
+            "speaker_id": speaker_id,
+            "speed": speed,
+        }
+        if bool(body.get("save")):
+            short_tag = (raw_model or sherpa_tts.DEFAULT_MODEL_DIR.name).replace("vits-zh-hf-", "").replace("vits-", "")
+            label = str(body.get("label") or "").strip() or f"{short_tag}_{speaker_id}"
+            resp["saved"] = short_lab.save_voice_ref(
+                ctx.config, lab_work(LAB_ID), short_id,
+                speaker=label,
+                filename=f"{label}.wav",
+                data=wav,
+                shared=True,
+            )
+        return resp
+
+    @app.get("/api/lab/short/{short_id}/audio")
+    def short_audio_file(short_id: str, name: str, download: bool = False):
+        fp = short_lab.audio_file_path(lab_work(LAB_ID), short_id, name)
+        media = {".wav": "audio/wav", ".ogg": "audio/ogg", ".flac": "audio/flac", ".mp3": "audio/mpeg"}.get(fp.suffix.lower(), "application/octet-stream")
+        hdrs = {"Content-Disposition": f'attachment; filename="{short_id}_{fp.name}"'} if download else None
+        return FileResponse(fp, media_type=media, headers=hdrs)
+
+    @app.post("/api/lab/short/{short_id}/videos/generate")
+    async def short_videos_generate(short_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        short_lab.load(work, short_id)
+        raw_ids = body.get("scene_ids") or body.get("ids")
+        scene_ids = [str(x) for x in raw_ids if str(x).strip()] if isinstance(raw_ids, list) else None
+        fps = int(body.get("fps") or 24)
+        turbo = bool(body.get("turbo", True))
+        tiled_vae = bool(body.get("tiled_vae", True))
+        raw_steps = body.get("steps")
+        steps = int(raw_steps) if raw_steps not in (None, "") else None
+        force = bool(body.get("force", False))
+        models = body.get("models") if isinstance(body.get("models"), dict) else None
+
+        def run(j: Any) -> dict[str, Any]:
+            def on_prog(index: int, total: int, sid: str, note: str) -> None:
+                jobs.update(j, phase="streaming", asset=f"{short_id}:{sid}", index=index, total=total, note=note, event="start")
+
+            res = short_lab.generate_scene_videos(
+                config_now,
+                work,
+                short_id,
+                scene_ids or None,
+                fps=fps,
+                turbo=turbo,
+                tiled_vae=tiled_vae,
+                steps=steps,
+                force=force,
+                models=models,
+                should_stop=lambda: j.stop_requested,
+                on_progress=on_prog,
+            )
+            for name, message in res["failed"].items():
+                j.say(f"{name}: {message}")
+            if res["stopped"]:
+                j.request_stop()
+            return res
+
+        return jobs.start(LAB_ID, "short_video", [], "ComfyUI MiniMax H3 多幕動態", run, save_record(work, config_now)).summary()
+
+    @app.post("/api/lab/short/{short_id}/bgm/upload")
+    async def short_bgm_upload(short_id: str, request: Request):
+        body = await request.json()
+        work, config_now = lab_work(LAB_ID), ctx.config
+        short_lab.load(work, short_id)
+        raw_name = str(body.get("filename") or "bgm.mp3").strip()
+        ext = Path(raw_name).suffix.lower()
+        if ext not in (".mp3", ".wav", ".ogg", ".flac", ".m4a"):
+            raise short_lab.ShortError(f"不支援的 BGM 格式：{ext or '(無副檔名)'}")
+        raw_b64 = str(body.get("data_b64") or "")
+        if "," in raw_b64:
+            raw_b64 = raw_b64.split(",", 1)[1]
+        data = base64.b64decode(raw_b64)
+        out_name = f"bgm_{int(time.time())}{ext}"
+        out_path = short_lab.short_dir(work, short_id) / short_lab.VIDEOS_DIR / out_name
+        art_gen._write_bytes(config_now, out_path, data)
+        return {"name": out_name, "original": raw_name, "size_kb": max(1, round(len(data) / 1024))}
+
+    @app.post("/api/lab/short/{short_id}/videos/concat")
+    async def short_videos_concat(short_id: str, request: Request):
+        body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
+        work, config_now = lab_work(LAB_ID), ctx.config
+        short_lab.load(work, short_id)
+        raw_ids = body.get("scene_ids")
+        scene_ids = [str(x) for x in raw_ids if str(x).strip()] if isinstance(raw_ids, list) else None
+        transition = str(body.get("transition") or "crossfade")
+        crossfade_sec = float(body.get("crossfade_sec") if body.get("crossfade_sec") not in (None, "") else 0.35)
+        target_size = str(body.get("target_size") or "auto")
+        fps = int(body.get("fps") or 24)
+        bgm_name = str(body.get("bgm_name") or "").strip()
+        bgm_path = None
+        if bgm_name:
+            if "/" in bgm_name or "\\" in bgm_name or ".." in bgm_name:
+                raise short_lab.ShortError("不合法的 BGM 檔名")
+            cand = short_lab.short_dir(work, short_id) / short_lab.VIDEOS_DIR / bgm_name
+            if not cand.is_file():
+                raise short_lab.ShortError(f"找不到 BGM 檔案：{bgm_name}")
+            bgm_path = cand
+        bgm_volume = float(body.get("bgm_volume") if body.get("bgm_volume") not in (None, "") else 0.25)
+
+        def run(j: Any) -> dict[str, Any]:
+            jobs.update(j, phase="starting", asset=f"{short_id}:videos_concat", index=1, total=1, event="start")
+            return short_lab.concat_short_video(
+                config_now,
+                work,
+                short_id,
+                scene_ids=scene_ids or None,
+                transition=transition,
+                crossfade_sec=crossfade_sec,
+                target_size=target_size,
+                fps=fps,
+                bgm_audio=bgm_path,
+                bgm_volume=bgm_volume,
+                on_progress=lambda msg: jobs.update(j, phase="streaming", note=msg),
+            )
+
+        return jobs.start(LAB_ID, "short_concat", [], "ffmpeg 短篇串接", run, save_record(work, config_now)).summary()
+
+    @app.get("/api/lab/short/{short_id}/video")
+    def short_video_file(short_id: str, name: str, download: bool = False):
+        fp = short_lab.video_file_path(lab_work(LAB_ID), short_id, name)
+        media = {".mp4": "video/mp4", ".webm": "video/webm"}.get(fp.suffix.lower(), "application/octet-stream")
+        hdrs = {"Content-Disposition": f'attachment; filename="{short_id}_{fp.name}"'} if download else None
+        return FileResponse(fp, media_type=media, headers=hdrs)
 
 
     # ---- 外觀（外型卡、頭像、畫風庫、wildcard）
@@ -2087,6 +2668,30 @@ def create_app(config: Config, llm_factory: Callable[[], LlmFn] | None = None, c
             raise StudioError("cast_voice.json 有問題：\n" + "\n".join(errors))
         path = voice_lines.save_cast_voice(ctx.config, work, doc)
         return {"ok": True, "path": path.relative_to(work).as_posix()}
+
+    @app.get("/api/books/{book_id}/tts/voice-refs")
+    def tts_shared_voice_refs(book_id: str):
+        """列出共用參考音庫（works/_lab/short/voice_refs/）供書架 VN 語音頁使用 CosyVoice 3。"""
+        work = art_work(book_id)
+        shared_dir = work.parent / "_lab" / "short" / "voice_refs"
+        items: list[dict[str, Any]] = []
+        if shared_dir.is_dir():
+            for p in sorted(shared_dir.iterdir()):
+                if p.is_file() and p.suffix.lower() in voice_lines.AUDIO_EXTS and p.stat().st_size > 0:
+                    items.append({"file": p.name, "speaker": p.stem, "ref": f"@shared/{p.name}",
+                                  "size_kb": round(p.stat().st_size / 1024, 1)})
+        return {"items": items, "dir": str(shared_dir)}
+
+    @app.get("/api/books/{book_id}/tts/voice-ref/file")
+    def tts_shared_voice_ref_file(book_id: str, name: str):
+        work = art_work(book_id)
+        clean = Path(str(name or "")).name
+        if not clean or Path(clean).suffix.lower() not in voice_lines.AUDIO_EXTS:
+            raise StudioError("不支援的參考音檔名")
+        target = work.parent / "_lab" / "short" / "voice_refs" / clean
+        if not target.is_file():
+            raise StudioError(f"找不到參考音檔：{clean}")
+        return FileResponse(target)
 
     @app.get("/api/books/{book_id}/tts/file")
     def tts_file(book_id: str, path: str):

@@ -1,0 +1,37 @@
+{
+  "1": {
+    "class_type": "FL_CosyVoice3_ModelLoader",
+    "inputs": {
+      "model_version": "Fun-CosyVoice3-0.5B",
+      "download_source": "HuggingFace",
+      "device": "cuda",
+      "force_redownload": false,
+      "force_reload": false
+    }
+  },
+  "2": {
+    "class_type": "LoadAudio",
+    "inputs": {
+      "audio": "voice/reference.flac"
+    }
+  },
+  "3": {
+    "class_type": "FL_CosyVoice3_ZeroShot",
+    "inputs": {
+      "model": ["1", 0],
+      "reference_audio": ["2", 0],
+      "text": "",
+      "speed": 1.0,
+      "seed": 42,
+      "text_frontend": true
+    }
+  },
+  "4": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+      "audio": ["3", 0],
+      "filename_prefix": "voice/short/line",
+      "format": "flac"
+    }
+  }
+}

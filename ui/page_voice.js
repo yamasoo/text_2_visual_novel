@@ -538,16 +538,211 @@
       );
     }
 
+    const WS_VOICE_META = {
+      darian: "Darian・男・溫暖沉穩男中音",
+      eldrin: "Eldrin・男・沙啞英式男中音",
+      sawyer: "Sawyer・男・渾厚沙啞男中音",
+      florence: "Florence・女・高雅說書人",
+      wyatt: "Wyatt・男・沉穩深思成熟",
+      alicia: "Alicia・女・精緻優雅",
+      finley: "Finley・男・清脆權威成熟",
+      elara: "Elara・女・清澈明亮",
+      lawrence: "Lawrence・男・活力清晰年輕",
+      caleb: "Caleb・男・自然帶笑年輕",
+      talia: "Talia・女・溫暖柔和體貼",
+      maisie: "Maisie・女・親切鄰家女孩",
+      jade: "Jade・女・活力俏皮年輕",
+      eddie: "Eddie・男・清晰專業年輕",
+      elowen: "Elowen・女・明亮活潑",
+      warren: "Warren・男・順滑悠閒男中音",
+      kaelen: "Kaelen・男・粗獷沙啞低音",
+      baxter: "Baxter・男・沉穩低沉旁白",
+    };
+    const GROUP_LABELS = {
+      custom: "自訂／角色參考音",
+      zh: "WaveSpeed 繁中",
+      en: "WaveSpeed 英文",
+      ja: "WaveSpeed 日文",
+    };
+    const FILTERS = [
+      { id: "zh_custom", label: "繁中＋自訂" },
+      { id: "custom", label: "自訂" },
+      { id: "en", label: "英文" },
+      { id: "ja", label: "日文" },
+      { id: "all", label: "全部" },
+    ];
+    const classifyRef = (rf) => {
+      const fname = String((rf && rf.file) || "");
+      const low = fname.toLowerCase();
+      if (low.startsWith("ws_en_")) {
+        const key = low.slice(6).replace(/\.[^.]+$/, "");
+        return { group: "en", label: WS_VOICE_META[key] ? `[EN] ${WS_VOICE_META[key]}` : `${rf.speaker}（${fname}）` };
+      }
+      if (low.startsWith("ws_ja_")) {
+        const key = low.slice(6).replace(/\.[^.]+$/, "");
+        return { group: "ja", label: WS_VOICE_META[key] ? `[JA] ${WS_VOICE_META[key]}` : `${rf.speaker}（${fname}）` };
+      }
+      if (low.startsWith("ws_")) {
+        const key = low.slice(3).replace(/\.[^.]+$/, "");
+        return { group: "zh", label: WS_VOICE_META[key] ? `[繁中] ${WS_VOICE_META[key]}` : `${rf.speaker}（${fname}）` };
+      }
+      return { group: "custom", label: `${rf.speaker}（${fname}）` };
+    };
+    const allowGroup = (g, fId) => fId === "all" || (fId === "zh_custom" ? (g === "zh" || g === "custom") : g === fId);
+
+    let activeEngine = null;
+    let activeRefFilter = "zh_custom";
+
+    function paintCosyCast(doc, data, sharedRefs) {
+      const lib = (sharedRefs && sharedRefs.items) || [];
+      const roster = data.roster || [];
+      const characters = (doc && doc.characters) || {};
+      const previewAudio = h("audio", { controls: true, style: "height:28px;max-width:260px;display:none" });
+      const statusMsg = h("span", { class: "small muted" }, `共用音庫共 ${lib.length} 個參考音檔（${(sharedRefs && sharedRefs.dir) || "works/_lab/short/voice_refs"}）`);
+      const rowCtrls = {};
+
+      const buildOpts = (keepVal, fId) => {
+        const buckets = { custom: [], zh: [], en: [], ja: [] };
+        for (const rf of lib) {
+          const info = classifyRef(rf);
+          const isSel = keepVal === rf.ref;
+          if (!allowGroup(info.group, fId) && !isSel) continue;
+          buckets[info.group].push(h("option", { value: rf.ref, selected: isSel }, info.label));
+        }
+        const out = [h("option", { value: "", selected: !keepVal }, "（未綁定／停用）")];
+        for (const g of ["custom", "zh", "en", "ja"]) {
+          if (buckets[g].length) out.push(h("optgroup", { label: `${GROUP_LABELS[g]}（${buckets[g].length}）` }, ...buckets[g]));
+        }
+        return out;
+      };
+
+      const filterBar = h("div", { class: "row small", style: "gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0" });
+      const drawFilters = () => {
+        filterBar.replaceChildren(
+          h("span", { class: "muted" }, "選單篩選："),
+          ...FILTERS.map((f) => h("button", {
+            type: "button",
+            class: activeRefFilter === f.id ? "sm primary" : "sm ghost",
+            style: activeRefFilter === f.id ? "" : "border:1px solid var(--line)",
+            onclick: () => {
+              activeRefFilter = f.id;
+              drawFilters();
+              for (const ctrl of Object.values(rowCtrls)) {
+                const cur = ctrl.sel.value || "";
+                ctrl.sel.replaceChildren(...buildOpts(cur, activeRefFilter));
+                ctrl.sel.value = cur;
+              }
+            },
+          }, f.label))
+        );
+      };
+      drawFilters();
+
+      const rows = roster.map((item) => {
+        const cid = item.char_id;
+        const spec = characters[cid] || {};
+        const curRef = spec.source === "reference_audio" ? String(spec.reference_audio || "") : "";
+        const curSpd = spec.speed != null ? Number(spec.speed) : 1.0;
+        const sel = h("select", { style: "min-width:240px;flex:1" }, ...buildOpts(curRef, activeRefFilter));
+        sel.value = curRef;
+        const spd = h("input", { type: "number", min: 0.5, max: 2.0, step: 0.05, value: String(curSpd), style: "width:68px" });
+        rowCtrls[cid] = { sel, spd };
+        const playBtn = h("button", {
+          type: "button", class: "sm ghost", style: "border:1px solid var(--line)",
+          onclick: () => {
+            const v = sel.value || "";
+            if (!v) return toast("請先選一個參考音檔再試聽", "bad");
+            const fname = v.startsWith("@shared/") ? v.slice(8) : v.split(/[\\/]/).pop();
+            previewAudio.src = `${base}/voice-ref/file?name=${encodeURIComponent(fname)}&t=${Date.now()}`;
+            previewAudio.style.display = "";
+            previewAudio.play().catch(() => {});
+          },
+        }, "▶ 試聽");
+        return h("div", { class: "row small", style: "flex-wrap:wrap;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:6px;margin-bottom:6px" },
+          h("code", {}, cid),
+          h("strong", {}, item.name || cid),
+          item.role ? badge(item.role, "info") : "",
+          badge(`已生成 ${item.generated || 0}/${item.total || 0}`, item.generated >= item.total && item.total > 0 ? "ok" : ""),
+          sel,
+          playBtn,
+          h("label", {}, "語速 ", spd));
+      });
+
+      const saveBtn = h("button", {
+        type: "button", class: "sm primary",
+        onclick: async () => {
+          const nextChars = {};
+          for (const [cid, ctrl] of Object.entries(rowCtrls)) {
+            if (!ctrl.sel.value) continue;
+            nextChars[cid] = {
+              source: "reference_audio",
+              reference_audio: ctrl.sel.value,
+              speed: Math.max(0.5, Math.min(2.0, Number(ctrl.spd.value) || 1.0)),
+              language: "zh",
+              enabled: true,
+            };
+          }
+          const payload = {
+            schema_version: (doc && doc.schema_version) || "0.1",
+            book_id: (doc && doc.book_id) || bookId,
+            engine: "cosyvoice3",
+            characters: nextChars,
+          };
+          try {
+            await api(`${base}/cast`, { method: "PUT", body: { cast_voice: payload } });
+            toast("已儲存 CosyVoice 3 角色聲線");
+            await refresh();
+          } catch (err) {
+            fail(err);
+          }
+        },
+      }, "儲存 CosyVoice 3 聲線");
+
+      return h("div", { class: "card" },
+        h("div", { class: "row", style: "align-items:center;gap:8px;flex-wrap:wrap" },
+          h("strong", {}, "CosyVoice 3 角色聲線表（共用參考音庫）"),
+          badge(doc && doc.engine === "cosyvoice3" ? "目前使用中" : "未套用", doc && doc.engine === "cosyvoice3" ? "ok" : "warn"),
+          h("span", { class: "grow" }),
+          saveBtn),
+        h("div", { class: "small muted", style: "margin-top:4px" }, "直接選用「設定 → 模型／語音下載」或 works/_lab/short/voice_refs/ 中的參考音檔；按儲存後，上方「生成這個範圍」即會改走本機 ComfyUI CosyVoice 3。"),
+        filterBar,
+        ...rows,
+        h("div", { class: "row small", style: "gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px" }, previewAudio, statusMsg));
+    }
+
     async function refresh() {
-      const [data, cast, modelData] = await Promise.all([
+      const [data, cast, modelData, sharedRefs] = await Promise.all([
         api(base, sig),
         api(`${base}/cast`, sig).catch(() => ({ cast_voice: {}, exists: false })),
         api(`${base}/models`, sig).catch(() => ({ models: [], current: "" })),
+        api(`${base}/voice-refs`, sig).catch(() => ({ items: [], dir: "" })),
       ]);
+      const savedEngine = (cast.cast_voice && cast.cast_voice.engine) || "cosyvoice3";
+      if (activeEngine === null) {
+        activeEngine = savedEngine === "sherpa-onnx" ? "sherpa-onnx" : "cosyvoice3";
+      }
       const currentModel = (cast.cast_voice && cast.cast_voice.sherpa_model) || modelData.current || "";
-      const speakerData = await api(`${base}/speakers?model=${encodeURIComponent(currentModel)}`, sig)
-        .catch(() => ({ available: false, speakers: [], message: "" }));
+      const speakerData = activeEngine === "sherpa-onnx"
+        ? await api(`${base}/speakers?model=${encodeURIComponent(currentModel)}`, sig).catch(() => ({ available: false, speakers: [], message: "" }))
+        : { available: false, speakers: [], message: "" };
       const totals = data.totals || {};
+      const engineCard = h("div", { class: "card" },
+        h("div", { class: "row", style: "align-items:center;gap:8px;flex-wrap:wrap" },
+          h("strong", {}, "語音引擎："),
+          h("button", {
+            type: "button",
+            class: activeEngine === "cosyvoice3" ? "sm primary" : "sm ghost",
+            style: activeEngine === "cosyvoice3" ? "" : "border:1px solid var(--line)",
+            onclick: () => { activeEngine = "cosyvoice3"; refresh(); },
+          }, "CosyVoice 3（ComfyUI 本機，推薦）"),
+          h("button", {
+            type: "button",
+            class: activeEngine === "sherpa-onnx" ? "sm primary" : "sm ghost",
+            style: activeEngine === "sherpa-onnx" ? "" : "border:1px solid var(--line)",
+            onclick: () => { activeEngine = "sherpa-onnx"; refresh(); },
+          }, "sherpa-onnx（CPU，舊版）"),
+          h("span", { class: "grow" }),
+          badge(`目前已儲存：${savedEngine}`, savedEngine === "cosyvoice3" ? "ok" : "info")));
       const info = h(
         "div",
         { class: "card" },
@@ -568,13 +763,19 @@
       const errors = data.errors && data.errors.length
         ? h("div", { class: "card bad" }, h("strong", {}, "設定有問題"), h("div", { class: "small" }, data.errors.join("\n")))
         : "";
+      const engineBody = activeEngine === "cosyvoice3"
+        ? [h("h2", {}, "聲線設定"), paintCosyCast(cast.cast_voice, data, sharedRefs)]
+        : [
+            paintModels(modelData, cast.cast_voice),
+            paintSample(data, modelData),
+            h("h2", {}, "聲線設定"),
+            paintCast(cast.cast_voice, cast.exists, data, modelData, speakerData),
+          ];
       body.replaceChildren(
+        engineCard,
         info,
         errors,
-        paintModels(modelData, cast.cast_voice),
-        paintSample(data, modelData),
-        h("h2", {}, "聲線設定"),
-        paintCast(cast.cast_voice, cast.exists, data, modelData, speakerData),
+        ...engineBody,
         h("h2", {}, "逐句"),
         paintLines(data)
       );
